@@ -1,7 +1,7 @@
 // OCR assist: the reading itself with an AI server that can see pictures (an OpenAI compatible server: LM Studio and the like). A picture of one chat line (the rows
 // of it that were cut out by ocr_lines.js, all rows of a line that goes on in the next row) goes in, its text comes out. What the model must not do (translate, explain,
 // guess) is in its prompt (prompts.js DEFAULT_OCR_PROMPT); what it does anyway is caught here.
-import { openaiBase, reasoningExtras, cleanLlmOutput } from './translate.js';
+import { openaiBase, reasoningExtras, cleanLlmOutput, fill, fillJson, dig, anthropicBody } from './translate.js';
 import { TranslateError } from './translate_rules.js';
 import { log } from './log.js';
 import { tr } from './i18n.js';
@@ -28,6 +28,48 @@ export function buildRequest(cfg, image, { maxTokens = 400, prompt = null } = {}
   const headers = s.key ? { Authorization: 'Bearer ' + s.key } : {};
   return { url: s.base + '/chat/completions', headers, body, extras: s.extras, timeout: s.timeout, serverKey: s.base + '\n' + (s.model || '') };
 }
+
+// ---- a server of the user's own that sees pictures (ocr_read 'custom'): the same idea as the custom server of the translation tab, a request that the user writes. The address, the key and the headers are
+// the ones of that custom server when they are empty here; the body (JSON) and the place of the words in the answer are its own (the body of a translation has no place for a picture). In the body:
+//   {image} the picture as base64 (Gemini: "data", Claude: "data")   {mime} image/png   {imageurl} data:image/png;base64,... (the OpenAI way: "image_url": { "url": "{imageurl}" })   {system} the reading prompt   {key} {key1} {key2}
+// Only JSON: a picture does not go into a form.
+export const customOn = cfg => cfg.ocr_read === 'custom';
+export function customSettings(cfg) {
+  const own = k => String(cfg['ocr_custom_' + k] ?? '').trim();
+  return { url: own('url') || String(cfg.custom_url ?? '').trim(), key: own('key') || String(cfg.custom_key ?? '').trim(), headers: own('headers') || String(cfg.custom_headers ?? '').trim() || '{}',
+    body: String(cfg.ocr_custom_body ?? ''), path: own('path'), timeout: Number(cfg.timeout ?? 30) };
+}
+// the text of what is wrong with the settings of the server of the user's own ('' = nothing)
+export function customProblem(cfg) {
+  const s = customSettings(cfg);
+  if (!/^https?:\/\//i.test(s.url)) return tr('직접 설정한 서버: 주소는 http:// 또는 https:// 로 시작해야 합니다 (비우면 번역 탭의 직접 설정 서버 주소를 씁니다).');
+  try { const h = JSON.parse(s.headers); if (!h || typeof h !== 'object' || Array.isArray(h)) throw new Error('not an object'); } catch { return tr('직접 설정한 서버: 헤더가 올바른 JSON 이 아닙니다.'); }
+  try { JSON.parse(s.body); } catch { return tr('직접 설정한 서버: 본문이 올바른 JSON 이 아닙니다.'); }
+  if (!s.path) return tr('직접 설정한 서버: 읽은 글의 위치(예: candidates.0.content.parts.0.text)를 입력하세요.');
+  if (/\{key[12]?\}/.test(s.url + s.headers + s.body) && !s.key) return tr('직접 설정한 서버: API 키가 비어 있습니다.');
+  return '';
+}
+// image: { mime, base64 } -> what is sent: { url, headers, body, path, timeout }
+export function buildCustomRequest(cfg, image, { prompt = null } = {}) {
+  const problem = customProblem(cfg);
+  if (problem) throw new TranslateError(problem);
+  const s = customSettings(cfg), ci = s.key.indexOf(':');
+  const vals = { key: s.key, key1: ci < 0 ? s.key : s.key.slice(0, ci), key2: ci < 0 ? '' : s.key.slice(ci + 1), system: prompt || cfg.ocr_prompt || '',
+    image: image.base64, mime: image.mime, imageurl: `data:${image.mime};base64,${image.base64}` };
+  const url = fill(s.url, vals, true);
+  const headers = Object.fromEntries(Object.entries(JSON.parse(s.headers)).map(([k, v]) => [String(k), fill(String(v), vals)]));
+  return { url, headers, body: anthropicBody(url, fillJson(JSON.parse(s.body), vals)), path: s.path, timeout: s.timeout, extras: {}, serverKey: url };
+}
+
+// the presets of the picture reading: a request body that has the places for the picture (the answers are read from the place that is given)
+export const OCR_CUSTOM_PRESETS = {
+  'Gemini (그림)': ['https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash-lite:generateContent', '{"x-goog-api-key": "{key}"}',
+    '{"systemInstruction": {"parts": [{"text": "{system}"}]}, "contents": [{"role": "user", "parts": [{"inlineData": {"mimeType": "{mime}", "data": "{image}"}}, {"text": "Transcribe the text of this picture."}]}], "generationConfig": {"temperature": 0, "maxOutputTokens": 1200}}',
+    'candidates.0.content.parts.0.text', '키는 Google AI Studio 에서 무료로 받습니다. 모델 이름은 주소 안(models/ 뒤)에 있고 직접 바꿀 수 있습니다. 무료 사용은 한도가 낮고 보낸 그림이 구글 서비스 개선에 쓰일 수 있습니다 (유료 결제를 연결하면 쓰이지 않습니다).'],
+  'Claude (그림)': ['https://api.anthropic.com/v1/messages', '{"x-api-key": "{key}", "anthropic-version": "2023-06-01"}',
+    '{"model": "claude-haiku-5-5", "max_tokens": 1200, "thinking": {"type": "disabled"}, "system": "{system}", "messages": [{"role": "user", "content": [{"type": "image", "source": {"type": "base64", "media_type": "{mime}", "data": "{image}"}}, {"type": "text", "text": "Transcribe the text of this picture."}]}]}',
+    'content.0.text', '모델 이름은 본문에서 직접 바꿀 수 있습니다.'],
+};
 
 // chatter that is no chat line: the model describes the picture or refuses instead of reading it
 const CHATTER = /^(the (image|picture|screenshot|chat)\b|this (image|picture|screenshot)\b|i (can('|no)t|am unable|'m (sorry|unable))|sorry\b|here (is|are)\b|sure\b|certainly\b)/i;
@@ -82,7 +124,8 @@ export class AiReader {
   async read(image, geometry = {}, timing = null, opts = {}) {                      // (timing: an object that gets the time of this reading: with readings side by side `last` is the one that ended last)
     const cfg = this.getCfg();
     const t0 = performance.now();
-    const rq = buildRequest(cfg, image, { maxTokens: opts.free ? 600 : Math.min(1200, 120 + 60 * Math.max(1, geometry.rows || 1)), prompt: opts.prompt || null });
+    const custom = customOn(cfg);
+    const rq = custom ? buildCustomRequest(cfg, image, { prompt: opts.prompt || null }) : buildRequest(cfg, image, { maxTokens: opts.free ? 600 : Math.min(1200, 120 + 60 * Math.max(1, geometry.rows || 1)), prompt: opts.prompt || null });
     const withExtras = Object.keys(rq.extras).length && !this.extrasRejected.has(rq.serverKey);
     const t1 = performance.now();
     let data;
@@ -96,7 +139,8 @@ export class AiReader {
     // where the time of one reading went (for the log: what the program does before and after the request, and what the server says about itself)
     this.last = { build: t1 - t0, http: t2 - t1, usage: data && data.usage, stats: data && data.stats, bytes: JSON.stringify(rq.body).length };
     let out;
-    try { out = data.choices[0].message.content; } catch { throw new TranslateError(tr('예상하지 못한 응답 형식')); }
+    if (custom) out = dig(data, rq.path);                                  // (a TranslateError that says what was not found in the answer)
+    else { try { out = data.choices[0].message.content; } catch { throw new TranslateError(tr('예상하지 못한 응답 형식')); } }
     const text = opts.free ? cleanFree(out) : cleanReading(out);
     this.last.parse = performance.now() - t2;
     if (timing) Object.assign(timing, this.last);

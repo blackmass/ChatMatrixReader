@@ -28,7 +28,7 @@ export function startOcr({ settings, capture, pipeline, publish, http, listen, e
   const useWin = () => reader(settings.cfg()) === 'windows' && !!win;
   const visScale = () => settings.cfg().ocr_x2 === true ? 2 : 1;       // (Vision reads the picture as it is unless the user asks for 2x; Windows OCR does the same in WindowsReader)
   const useVis = () => reader(settings.cfg()) === 'vision' && !!vis;
-  const readable = cfg => reader(cfg) === 'ai' || (reader(cfg) === 'windows' && !!win) || (reader(cfg) === 'vision' && !!vis);           // (a way that can read now)
+  const readable = cfg => reader(cfg) === 'ai' || reader(cfg) === 'custom' || (reader(cfg) === 'windows' && !!win) || (reader(cfg) === 'vision' && !!vis);           // (a way that can read now)
   // a picture of BGRA pixels (+ its geometry) -> { text, encMs, last } with the reader the options say (last: the time of the reading)
   const readFull = async (pic, geo) => {
     if (useWin()) { const text = await win.read(pic, geo); return { text, encMs: 0, last: win.last }; }

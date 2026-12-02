@@ -73,14 +73,14 @@ OCR reads only those lines from the chat window on the screen when they come, an
 
 **How to turn it on**
 1. In the program's Options → **OCR** tab, turn on **"Use OCR"**.
-2. Choose the reader ("Reader" in the same tab): Windows OCR (default on Windows), macOS Vision (default on Mac), or an AI server. The default is enough at first.
+2. Choose the reader ("Reader" in the same tab): Windows OCR (default on Windows), macOS Vision (default on Mac), an AI server, or your own server. The default is enough at first. The AI server and your own server need a model that can see pictures, and when the address and key are empty they follow the Translation tab. Your own server has Gemini and Claude presets, so you only enter the key.
 3. To read protected messages too, turn on **"Protected messages: ask the reader's OCR to read them"** in the addon options (ESC → Options → AddOns → ChatMatrix).
 
 **Things to know**
 - **Only the default chat window (window 1) is read.** So in the addon settings make it **follow the default chat tab** (`/cm filter follow`, and choose the tab with `/cm follow <tab number>`; or capture all chat). A message from another tab only, or one that is not collected, cannot be read by OCR either.
 - The chat window must be **visible on the screen.** While a mouse tooltip or another window covers it, nothing is read, and when it is cleared only the lines that came meanwhile are read. With reading of the game window (Options → General → Reading) it is read even with another window on top.
 - Bigger letters are read better. **Make the font size of WoW's default chat window large.** A darker chat background (lower transparency) also helps.
-- **If it does not read well**, turn on **"Enlarge the picture to read 2 times"** in the OCR tab (Windows OCR, macOS Vision). It can help with small or blurry letters, but reading takes a little longer and it is sometimes worse, so leave it off when it reads well. If that is not enough, switch the reader to an AI server.
+- **If it does not read well**, turn on **"Enlarge the picture to read 2 times"** in the OCR tab (Windows OCR, macOS Vision). It can help with small or blurry letters, but reading takes a little longer and it is sometimes worse, so leave it off when it reads well. If that is not enough, switch the reader to an AI server (or your own server).
 - A line appears as late as its reading takes. When a censored stretch begins and ends, the translation window shows one notice line each (reading protected messages shows no notice).
 - With **Manual capture** in the OCR tab (the right-click menu of a translation window, or a hotkey) you can also pick any text you see on the screen, such as a tooltip or a group listing, and read it.
 

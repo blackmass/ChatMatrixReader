@@ -198,15 +198,15 @@ export const CUSTOM_PRESETS = {
     + '무료 사용은 한도가 낮고 입력한 내용이 구글 서비스 개선에 쓰일 수 있습니다 (유료 결제를 연결하면 쓰이지 않습니다).'],
 };
 export const CUSTOM_PRESET_MANUAL = '직접 입력';
-const CUSTOM_VAR = /\{(text|key|key1|key2|target|TARGET|system)\}/g;
+const CUSTOM_VAR = /\{(text|key|key1|key2|target|TARGET|system|image|mime|imageurl)\}/g;          // (image, mime, imageurl: only the reading of pictures by a server of the user's own, core/ocr_read.js; a translation has no value for them and they stay as they are)
 
 // changes whenever the custom request settings change (part of the cache key)
 export const customSignature = cfg => (cfg.translator !== 'custom' ? '' :
   JSON.stringify(['custom_url', 'custom_headers', 'custom_body_type', 'custom_body', 'custom_path'].map(k => cfg[k] ?? null)));
 
 // {text} {key} ... in one pass (a chat line that contains '{key}' is never expanded again)
-const fill = (s, vals, quoted = false) => s.replace(CUSTOM_VAR, (_, name) => (quoted ? quote(vals[name]) : vals[name]));
-function fillJson(node, vals) {
+export const fill = (s, vals, quoted = false) => s.replace(CUSTOM_VAR, (m0, name) => (vals[name] === undefined ? m0 : (quoted ? quote(vals[name]) : vals[name])));
+export function fillJson(node, vals) {
   if (typeof node === 'string') return fill(node, vals);
   if (Array.isArray(node)) return node.map(x => fillJson(x, vals));
   if (node && typeof node === 'object') return Object.fromEntries(Object.entries(node).map(([k, v]) => [k, fillJson(v, vals)]));
