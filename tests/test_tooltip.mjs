@@ -138,3 +138,35 @@ const tipOf = (serial, frame = 'g', item = ITEM) => ({ op: 'show', kind: 'item',
   const ind = blocksHtml([{ title: 'a', lines: [{ left: '수량', right: '3개', money: null, color: '', indent: true }] }]); check(/padding-left:14px/.test(ind), 'html: an indented line');
   eq(cleanLines([{ left: 'a', indent: true }]).lines[0].indent, true, 'lines: indent is kept'); check(!!cleanLines([{ left: 'a', indent: 1 }]).error, 'lines: indent is true or false');
 }
+
+// ---- the cursor told to the page of a plugin (a Mac gives no mouse-over events to a window that is not the active one): the SDK makes the events, the page view tells the cursor
+{
+  const fs = await import('node:fs');
+  const src = fs.readFileSync(new URL('../app/plugin_sdk.js', import.meta.url), 'utf8');
+  let onMessage = null; const parent = { postMessage: () => {} }, log = [];
+  class Ev { constructor(type, init) { this.type = type; Object.assign(this, init); } }
+  const mkEl = name => ({ name, dispatchEvent(e) { log.push([name, e.type, e.clientX, e.clientY, e.relatedTarget && e.relatedTarget.name]); } });
+  const a = mkEl('a'), b = mkEl('b'); let at = a;
+  const win = { MouseEvent: Ev };
+  new Function('window', 'addEventListener', 'parent', 'document', 'ResizeObserver', 'console', src)(win, (n, f) => { if (n === 'message') onMessage = f; }, parent, { readyState: 'complete', documentElement: { scrollHeight: 10 }, elementFromPoint: () => at }, undefined, console);
+  const point = (x, y) => onMessage({ source: parent, data: { cmr: 1, event: 'pointer', x, y } });
+  point(10, 20);
+  eq(log, [['a', 'mouseover', 10, 20, undefined], ['a', 'mousemove', 10, 20, undefined]], 'pointer: the cursor comes over an element: mouseover and mousemove');
+  log.length = 0; point(11, 21); eq(log.map(x => x[1]), ['mousemove'], 'pointer: it moves on the same element: only mousemove');
+  log.length = 0; at = b; point(30, 40);
+  eq(log.map(x => [x[0], x[1], x[4]]), [['a', 'mouseout', 'b'], ['b', 'mouseover', undefined], ['b', 'mousemove', undefined]], 'pointer: another element: mouseout of the old one (with the new one as related target), mouseover of the new one');
+  log.length = 0; point(null, null); eq(log.map(x => [x[0], x[1]]), [['b', 'mouseout']], 'pointer: the cursor leaves the page: mouseout');
+  log.length = 0; point(null, null); eq(log, [], 'pointer: and nothing more');
+}
+{
+  const { PageView } = await import('../app/pageview.js');
+  globalThis.document = globalThis.document || { createElement: () => ({}) };
+  const posted = [];
+  const v = new PageView({});
+  v.frame = { contentWindow: { postMessage: m => posted.push(m) }, getBoundingClientRect: () => ({ left: 100, top: 50, width: 300, height: 200 }) };
+  v.tipAtPoint(150, 80); eq(posted.at(-1), { cmr: 1, event: 'pointer', x: 50, y: 30 }, 'page view: the cursor is told in the coordinates of the page');
+  const n = posted.length; v.tipAtPoint(150, 80); eq(posted.length, n, 'page view: the same place again: nothing is sent');
+  v.tipAtPoint(500, 80); eq(posted.at(-1), { cmr: 1, event: 'pointer', x: null, y: null }, 'page view: the cursor outside the page: it left');
+  const m = posted.length; v.hideTip(); eq(posted.length, m, 'page view: already left: nothing more');
+  const w = new PageView({}); w.tipAtPoint(1, 1); w.hideTip(); check(true, 'page view: no page yet: nothing happens');
+}

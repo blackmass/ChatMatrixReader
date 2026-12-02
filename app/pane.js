@@ -348,6 +348,7 @@ class Chat {
     const frame = document.createElement('iframe'), from = 'win:' + this.id, BASE = isMac ? 'cmrplug://localhost/' : 'http://cmrplug.localhost/';
     frame.className = 'pl-page'; frame.setAttribute('sandbox', 'allow-scripts');
     this.lines.classList.add('page'); this.lines.append(frame);
+    this.view.frame = frame;                                                              // (the cursor is told to the page: pageview.js tipAtPoint)
     const post = msg => { try { frame.contentWindow.postMessage(msg, '*'); } catch { /* gone */ } };
     const ask = (method, args, seq) => emit('plugin-ui', { id: pc.owner, name: pc.owner_win, from, seq, method, args });
     const onMessage = e => {

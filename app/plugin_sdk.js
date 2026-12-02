@@ -53,6 +53,7 @@
     if (e.source !== parent) return;
     const m = e.data;
     if (!m || m.cmr !== 1) return;
+    if (m.event === 'pointer') { hover(m.x, m.y); return; }                                   // (the program tells where the cursor is: a Mac gives no mouse-over events to a window that is not the active one, see pageview.js)
     if (m.event === 'ping') { parent.postMessage({ cmr: 1, event: 'pong' }, '*'); return; }          // ("are you there?": a page that is stuck in a loop cannot answer; the program starts it again)
     if (m.event === 'hosts') { for (const f of hostListeners) { try { f(m.value); } catch (err) { console.error(err); } } return; }
     if (m.event === 'widget') { widgetEvent(m.value); return; }
@@ -104,6 +105,21 @@
     },
     options: { get: () => call('options.get'), set: values => call('options.set', values), onChange: fn => { listeners.push(fn); } },
   };
+  // The cursor as the program tells it (core of a window of the program on a Mac: the page gets no mouse-over events there until it is the active window, so tooltips that come with the mouse over a link would not
+  // come): the events that the pointer would have made are made here - mouseout of the element it left, mouseover of the one it came to, and a mousemove - so that the handlers of the page (the tooltips of Wowhead ...) work.
+  // x, y = null: the cursor left the page.
+  let hovered = null;
+  const fire = (el, type, x, y, related) => { try { el.dispatchEvent(new window.MouseEvent(type, { bubbles: true, cancelable: true, view: window, clientX: x ?? 0, clientY: y ?? 0, relatedTarget: related || null })); } catch { /* no events */ } };
+  function hover(x, y) {
+    if (typeof document.elementFromPoint !== 'function') return;
+    const el = typeof x === 'number' && typeof y === 'number' ? document.elementFromPoint(x, y) : null;
+    if (el !== hovered) {
+      if (hovered) fire(hovered, 'mouseout', x, y, el);
+      hovered = el;
+      if (el) fire(el, 'mouseover', x, y, null);
+    }
+    if (el) fire(el, 'mousemove', x, y, null);
+  }
   // no menu of the browser in the pages of a plugin (the program's own windows have none either); in a text box it stays (copy and paste)
   addEventListener('contextmenu', e => { if (!(e.target && e.target.closest && e.target.closest('input, textarea'))) e.preventDefault(); }, true);
   // A text box that is clicked takes the keyboard (the window of a plugin is drawn by a center, which never has it): the window is told, and told again when the page loses the keyboard
