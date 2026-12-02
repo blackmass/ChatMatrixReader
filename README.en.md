@@ -113,6 +113,10 @@ Turns voice chat (Discord and the like) into text with Whisper and shows it in t
 - The sound is received through the **Screen & System Audio Recording** permission. Without it no sound is received (System Settings → Privacy & Security).
 - A Mac cannot split the sound inside one program. With Discord as the source, not only the voice chat but everything Discord plays (videos and so on) is turned into text. Watch videos in a browser and they will not be mixed in.
 
+# Plugins (experimental)
+The program has a plugin system that adds features. It is **still experimental and unpolished**, and it may change. Put a plugin folder in the program's `plugins` folder, check the permissions it asks for in Options → Plugins, and turn it on. Use only plugins you trust.
+- Sample plugin: Auction house lookup <a href="https://github.com/blackmass/CMR-forever-auction/releases/latest">(link)</a>
+
 # Updating
 - The release zip contains no `config.json`, glossary or fonts, so **you can simply overwrite**. The same goes for the addon.
 - When a new version exists, you only get a notice at start (it can be turned off in the options; nothing is installed automatically).
