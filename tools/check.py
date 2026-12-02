@@ -1,7 +1,7 @@
 r"""Runs every check the project has, each with the time it NORMALLY takes, and says so when one takes much longer than that.
 
     py tools\check.py            all checks
-    py tools\check.py unit e2e   only these (unit, locale, browser, e2e)
+    py tools\check.py unit e2e   only these (unit, locale, browser, e2e, lua)
 
 The point is not only the result: all of these run on this machine and wait for nothing outside it, so a check that takes much longer than its normal time is not
 "slow", it is STUCK (a page waiting for an event that never comes, a loop). Such a check is stopped at about three times its normal time and reported as stuck,
@@ -18,6 +18,7 @@ BASE = {          # name: (command, normal seconds)
     "locale": (["node", "tools/locale_keys.mjs", "locale/en-US.txt"], 3),
     "browser": (["node", "tests/browser/run.mjs"], 6),
     "e2e": (["node", "tests/browser/e2e.mjs"], 36),
+    "lua": ([sys.executable, "tools/count_lua_locals.py", "addon/ChatMatrix/ChatMatrix.lua"], 1),     # the addon file may have at most 200 top-level locals (see the file)
 }
 
 

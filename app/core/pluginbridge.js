@@ -12,13 +12,18 @@ export class PluginError extends Error {
   constructor(code, message) { super(message); this.code = code; }
 }
 
+import { cleanLines } from './tooltip.js';
+
 export const LIMITS = {
   injectGapMs: 700, injectQueue: 50, injectText: 500, injectSender: 40,       // lines for the chat go out one by one, at least this far apart; more than the queue holds are dropped (and told)
-  fetchGapMs: 1000, fetchQueue: 20, fetchBody: 1_000_000, fetchAnswer: 2_000_000, fetchHeaders: 30,       // requests to one host are spaced; they wait their turn in a queue
-  storageBytes: 1_000_000, storageKeys: 1000, storageKey: 100,
+  fetchGapMs: 1000, fetchQueue: 20, fetchBody: 1_000_000, fetchAnswer: 2_000_000, fetchAnswerMax: 32_000_000, fetchHeaders: 30,       // requests to one host are spaced; they wait their turn in a queue
+  storageBytes: 4_000_000, storageKeys: 1000, storageKey: 100,
+  fileBytes: 16_000_000, filesTotal: 200_000_000, filesPerSec: 50, filePath: 200, fileList: 2000,          // the files of the plugin's own folder (permission files): one file, the whole folder, calls a second, the length of a path, the names a listing gives
+  sessionBytes: 160_000_000, sessionKeys: 50,                                 // the memory shared by the pages of a plugin (cmr.session): never written to the disk, gone when the plugin stops
   logPerMin: 120, logText: 500,
   windowCallsPerMin: 20, hostRequestsPerMin: 10, openUrlPerMin: 10, webOpenPerMin: 30,                               // opening / closing the plugin's windows; asking the user for a host                                                       // opening / closing the plugin's windows
   captureCallsPerMin: 120, captureMaxArea: 2_500_000, captureMaxScale: 3, captureMaxOut: 6_000_000, captureMinSide: 8, chatRecentMax: 100,        // pictures of the game: a part of it only, at most this big, a few a second (one at a time); the lines kept for `chat.recent`
+  tooltipPerSec: 10,                                                           // what a plugin shows next to a tooltip of the game: calls a second
   widgets: 8, widgetGapMs: 100,                                                // widgets a plugin may have; its state is passed on at most every 100 ms (the newest wins)
 };
 
@@ -36,6 +41,25 @@ export class Limiter {
 
 const isObj = v => v && typeof v === 'object' && !Array.isArray(v);
 const KEY = /^[A-Za-z0-9_.:-]{1,100}$/;
+// the size of a value for the session memory: a text counts its length, other JSON its text; null when it is not JSON (a function, a cycle, undefined ...)
+function sizeOfValue(v) {
+  if (typeof v === 'string') return v.length;
+  if (Array.isArray(v) && v.every(x => typeof x === 'string')) return v.reduce((n, x) => n + x.length, 0);          // (a list of texts: the parts of an auction house)
+  try { const t = JSON.stringify(v); return t === undefined ? null : t.length; } catch { return null; }
+}
+
+// a path inside the folder of the plugin (what the plugin sends): relative, forward slashes, no "..", nothing the system treats specially. '' = the folder itself (only for a listing).
+const bytesOf = s => new TextEncoder().encode(s).length;
+export function filePath(p, { allowEmpty = false } = {}) {
+  if (typeof p !== 'string') throw new PluginError('args', 'path: a text');
+  const t = p.replace(/\/+$/, '');
+  if (t === '' && allowEmpty) return '';
+  if (t === '' || t.length > LIMITS.filePath) throw new PluginError('args', `path: 1 to ${LIMITS.filePath} characters`);
+  if (/[\x00-\x1f\\:<>"|?*]/.test(t) || t.startsWith('/')) throw new PluginError('args', 'path: no drive letters, backslashes or special characters');
+  for (const seg of t.split('/')) if (seg === '' || seg === '.' || seg === '..' || /[. ]$/.test(seg)) throw new PluginError('args', 'path: no empty parts, "." or ".." and no part that ends with a dot or space');
+  return t;
+}
+const isManifest = p => p.toLowerCase() === 'plugin.json';
 
 export class PluginBridge {
   constructor({ manifest, granted, hooks, options = {}, now = () => Date.now() }) {
@@ -54,13 +78,27 @@ export class PluginBridge {
     this.opens = new Limiter(LIMITS.openUrlPerMin, 60_000, now);
     this.webOpens = new Limiter(LIMITS.webOpenPerMin, 60_000, now);
     this.captures = new Limiter(LIMITS.captureCallsPerMin, 60_000, now);
+    this.tooltipCalls = new Limiter(LIMITS.tooltipPerSec, 1000, now);
     this.grabChain = Promise.resolve();                                 // the pictures are taken one at a time (a picture costs the game's screen a copy)
     this.data = null;                                   // the storage, read at the first use
+    this.fileCalls = new Limiter(LIMITS.filesPerSec, 1000, now);
+    this.sizes = null;                                  // path -> bytes of every file of the folder (read at the first write; kept up to date by the writes and removes of this bridge)
+    this.session = new Map();                           // key -> { value, size }: the memory shared by the pages of the plugin (the background page and its windows share this bridge), not the disk
     this.widgetIds = new Set();                         // the full ids of the widgets this plugin registered
     this.widgetLast = {}; this.widgetPending = {};     // full id -> when its state went out last / a state that waits for its time
   }
 
-  need(perm) { if (!(perm === 'net' ? this.eff.net.length : this.eff[perm])) throw new PluginError('denied', `the permission "${perm}" is not allowed for this plugin`); }
+  need(perm) { if (!(perm === 'net' ? this.eff.net.length : perm === 'external' ? this.eff.external.length : this.eff[perm])) throw new PluginError('denied', `the permission "${perm}" is not allowed for this plugin`); }
+
+  fileTake() { if (!this.fileCalls.take()) throw new PluginError('limit', `at most ${LIMITS.filesPerSec} file calls a second`); }
+  async fileSizes() {
+    if (this.sizes === null) {
+      const m = new Map();
+      try { for (const [p, n] of await this.hooks.filesWalk()) m.set(p, n); } catch { /* an unreadable folder counts as empty */ }
+      this.sizes = m;
+    }
+    return this.sizes;
+  }
 
   async store() {
     if (this.data === null) {
@@ -73,6 +111,7 @@ export class PluginBridge {
 
   async call(method, args) {
     args = args === undefined ? {} : args;
+    if (typeof method === 'string' && method.startsWith('files.') && !isObj(args)) throw new PluginError('args', 'an object is needed');
     switch (method) {
       case 'meta': return { id: this.manifest.id, name: this.manifest.name, version: this.manifest.version, api: this.manifest.api, allowed: this.eff };
       case 'options.get': return structuredClone(this.options);
@@ -109,6 +148,21 @@ export class PluginBridge {
         this.pump();
         return null;
       }
+      case 'tooltip.show': {                                             // the lines next to the tooltip of the game that onShow told about (the id): the program checks them, draws them and places them
+        this.need('tooltip');
+        if (!isObj(args) || !Number.isInteger(args.id) || args.id < 0) throw new PluginError('args', 'id: the number of the tooltip that was told (tooltip.onShow)');
+        if (!this.tooltipCalls.take()) throw new PluginError('limit', `at most ${LIMITS.tooltipPerSec} tooltip calls a second`);
+        const r = cleanLines(args.lines);
+        if (r.error) throw new PluginError('args', r.error);
+        return { shown: !!this.hooks.tooltipShow(args.id, r.lines) };
+      }
+      case 'tooltip.hide': {
+        this.need('tooltip');
+        if (!isObj(args) || !Number.isInteger(args.id) || args.id < 0) throw new PluginError('args', 'id: the number of the tooltip that was told (tooltip.onShow)');
+        if (!this.tooltipCalls.take()) throw new PluginError('limit', `at most ${LIMITS.tooltipPerSec} tooltip calls a second`);
+        this.hooks.tooltipHide(args.id);
+        return null;
+      }
       case 'chat.recent': {                                              // the last readable lines (to know what was already seen: a line that was read from the screen can be left out when it is among them)
         this.need('chat.read');
         const n = isObj(args) && Number.isInteger(args.count) ? Math.max(1, Math.min(LIMITS.chatRecentMax, args.count)) : 30;
@@ -139,6 +193,38 @@ export class PluginBridge {
         this.grabChain = run.catch(() => null);
         return run;
       }
+      case 'files.read': {                                                // a file of the plugin's own folder -> its text, or null when it is not there
+        this.need('files'); const path = filePath(args.path); this.fileTake();
+        const t = await this.hooks.filesRead(path);
+        return typeof t === 'string' ? t : null;
+      }
+      case 'files.list': {                                                // the names in a folder of the plugin ('' = its folder; a folder's name ends with "/")
+        this.need('files'); const path = filePath(args.path === undefined ? '' : args.path, { allowEmpty: true }); this.fileTake();
+        return (await this.hooks.filesList(path)).slice(0, LIMITS.fileList);
+      }
+      case 'files.write': {                                               // all or nothing; a folder is made when it is needed; not plugin.json (the program reads that one); at most fileBytes a file and filesTotal for the folder
+        this.need('files'); const path = filePath(args.path);
+        if (isManifest(path)) throw new PluginError('denied', 'plugin.json cannot be written by the plugin');
+        if (typeof args.text !== 'string') throw new PluginError('args', 'text: a text');
+        const size = bytesOf(args.text);
+        if (size > LIMITS.fileBytes) throw new PluginError('limit', `a file holds at most ${LIMITS.fileBytes} bytes`);
+        this.fileTake();
+        const sizes = await this.fileSizes();
+        let total = size - (sizes.get(path) || 0);
+        for (const n of sizes.values()) total += n;
+        if (total > LIMITS.filesTotal) throw new PluginError('limit', `the folder of the plugin holds at most ${LIMITS.filesTotal} bytes`);
+        await this.hooks.filesWrite(path, args.text);
+        sizes.set(path, size);
+        return null;
+      }
+      case 'files.remove': {                                              // one file (never a folder); a file that is not there is fine
+        this.need('files'); const path = filePath(args.path);
+        if (isManifest(path)) throw new PluginError('denied', 'plugin.json cannot be removed by the plugin');
+        this.fileTake();
+        await this.hooks.filesRemove(path);
+        if (this.sizes) this.sizes.delete(path);
+        return null;
+      }
       case 'storage.get': { this.need('storage'); const d = await this.store(); this.key(args.key); return d[args.key] === undefined ? null : structuredClone(d[args.key]); }
       case 'storage.keys': { this.need('storage'); return Object.keys(await this.store()); }
       case 'storage.set': {
@@ -152,6 +238,25 @@ export class PluginBridge {
         this.data = next; await this.hooks.save(next);
         return null;
       }
+      case 'session.get': {                                              // (a value is kept as it came: the page that asks gets its own copy through the message)
+        this.need('storage'); this.key(args.key);
+        const e = this.session.get(args.key);
+        return e ? e.value : null;
+      }
+      case 'session.keys': { this.need('storage'); return [...this.session.keys()]; }
+      case 'session.set': {
+        this.need('storage'); this.key(args.key);
+        const size = sizeOfValue(args.value);
+        if (size === null) throw new PluginError('args', 'the value must be something JSON can hold');
+        const old = this.session.get(args.key);
+        if (!old && this.session.size >= LIMITS.sessionKeys) throw new PluginError('limit', `at most ${LIMITS.sessionKeys} keys in the session memory`);
+        let total = size - (old ? old.size : 0);
+        for (const e of this.session.values()) total += e.size;
+        if (total > LIMITS.sessionBytes) throw new PluginError('limit', `the session memory is full (${LIMITS.sessionBytes} bytes)`);
+        this.session.set(args.key, { value: args.value, size });
+        return null;
+      }
+      case 'session.remove': { this.need('storage'); this.key(args.key); this.session.delete(args.key); return null; }
       case 'storage.remove': {
         this.need('storage'); const d = await this.store(); this.key(args.key);
         if (!(args.key in d)) return null;
@@ -239,8 +344,10 @@ export class PluginBridge {
         const body = args.body === undefined || args.body === null ? undefined : String(args.body);
         if (body !== undefined && body.length > LIMITS.fetchBody) throw new PluginError('limit', 'the request is too big');
         const headers = isObj(args.headers) ? Object.entries(args.headers).slice(0, LIMITS.fetchHeaders).map(([k, v]) => [String(k), String(v)]) : [];
+        // the size of the answer (after it is unpacked): 2 MB unless the plugin asks for more with `maxBytes` (at most fetchAnswerMax); it is a limit of the memory, not of what is sent over the line (the answer travels packed)
+        const max = Number.isInteger(args.maxBytes) && args.maxBytes > 0 ? Math.min(args.maxBytes, LIMITS.fetchAnswerMax) : LIMITS.fetchAnswer;
         await this.turn(new URL(args.url).hostname.toLowerCase());
-        try { return await this.hooks.fetch({ url: args.url, method, headers, body, max: LIMITS.fetchAnswer }, this.eff.net); }
+        try { return await this.hooks.fetch({ url: args.url, method, headers, body, max }, this.eff.net); }
         catch (e) { throw new PluginError('failed', String((e && e.message) || e).slice(0, 200)); }
       }
       default: throw new PluginError('args', `unknown call "${method}"`);
@@ -271,10 +378,11 @@ export class PluginBridge {
   shutdown() { for (const full of this.widgetIds) this.hooks.widgetUnregister(full); this.widgetIds.clear(); this.widgetPending = {}; }
 
   // a place in the line of the requests to one host: they are spaced `fetchGapMs`; the ones that wait are at most `fetchQueue`
+  gapOf(host) { const n = this.manifest.rates && this.manifest.rates[host]; return n >= 1 ? Math.round(1000 / Math.min(n, 10)) : LIMITS.fetchGapMs; }
   async turn(host) {
-    const t = this.now(), next = Math.max(this.hosts[host] || 0, t);
-    if ((next - t) / LIMITS.fetchGapMs >= LIMITS.fetchQueue) throw new PluginError('limit', `too many requests wait for ${host} (${LIMITS.fetchQueue})`);
-    this.hosts[host] = next + LIMITS.fetchGapMs;
+    const gap = this.gapOf(host), t = this.now(), next = Math.max(this.hosts[host] || 0, t);
+    if ((next - t) / gap >= LIMITS.fetchQueue) throw new PluginError('limit', `too many requests wait for ${host} (${LIMITS.fetchQueue})`);
+    this.hosts[host] = next + gap;
     if (next > t) await this.sleep(next - t);
   }
 

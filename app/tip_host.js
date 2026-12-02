@@ -1,7 +1,8 @@
 // The translation of a tooltip of the game in the hub (docs/HANDOFF.md 4-0aa, 4-0ab): the three lines of the addon ("@TS" show, "@TK" alive, "@TH" hide, see core/tip_translate.js) are watched, the
 // words are read from a picture of their place with OCR (the reader of the OCR tab; the words of a party finder comment are protected: the addon cannot give them), translated by the translation tab's
 // way (the service of the hub: its memories, the glossary), and the translation is shown next to the tooltip of the game by the center that stays above the game.
-import { TipTr, TIP_CODES } from './core/tip_translate.js';
+import { TipTr, lfgOf } from './core/tip_translate.js';
+import { TipFeed, TIP_CODES, placeOnScreen } from './core/tipfeed.js';
 import { skipReason } from './core/translate_rules.js';
 import * as theme from './core/theme.js';
 import { tr } from './core/i18n.js';
@@ -31,12 +32,7 @@ export function startTips({ pipeline, service, settings, capture, emit, ocr = nu
   };
 
   // a place in the pixels the addon counts in (the screen the game renders to, y from the bottom) -> the pixels of the screen, and the scale from those pixels to these
-  const placed = (r, p) => {
-    const g = capture.game;
-    if (!g || !g.found || !g.rect || !(p.pw > 0) || !(p.ph > 0)) return null;
-    const [gx, gy, gw, gh] = g.rect, sx = gw / p.pw, sy = gh / p.ph;
-    return { rect: [Math.round(gx + r.left * sx), Math.round(gy + (p.ph - (r.bottom + r.height)) * sy), Math.round(r.width * sx), Math.round(r.height * sy)], sx, sy };
-  };
+  const placed = (r, p) => { const g = capture.game; return g && g.found && g.rect ? placeOnScreen(r, p.pw, p.ph, g.rect) : null; };
 
   // the words of a place (physical screen pixels of the game, y from the bottom) -> the picture of it (the pixels of the game window) -> the words (OCR). What was read is kept by leader + the picture.
   const seen = new Map();                     // leader + picture -> the words (the newest last)
@@ -74,7 +70,10 @@ export function startTips({ pipeline, service, settings, capture, emit, ocr = nu
     front: () => !!(capture.game && capture.game.front),
     now,
   });
-  pipeline.observe(line => { if (TIP_CODES.includes(String(line.channel ?? ''))) { try { tt.onLine(line); } catch { /* a tooltip must never disturb the chat */ } } });
-  const timer = tickMs > 0 ? setInterval(() => { try { tt.tick(); } catch { /* the same */ } }, tickMs) : null;
-  return { take, tip: tt, stop: () => { if (timer) clearInterval(timer); } };
+  // the lines of the addon are read once, by the feed; the translation is the consumer of the kind "lfg" (the plugins will be consumers of "item": docs/TOOLTIP_FEED.md)
+  const feed = new TipFeed({ now });
+  feed.on('lfg', { show: tip => tt.onShow(lfgOf(tip)), hide: (tip, why) => tt.hideSerial(tip.serial, why) });
+  pipeline.observe(line => { if (TIP_CODES.includes(String(line.channel ?? ''))) { try { feed.onLine(line); } catch { /* a tooltip must never disturb the chat */ } } });
+  const timer = tickMs > 0 ? setInterval(() => { try { feed.tick(); tt.tick(); } catch { /* the same */ } }, tickMs) : null;
+  return { take, tip: tt, feed, stop: () => { if (timer) clearInterval(timer); } };
 }

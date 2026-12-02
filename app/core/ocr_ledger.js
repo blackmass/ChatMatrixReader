@@ -2,7 +2,7 @@
 // the bars on the screen (red R, green G, from the top to the bottom) with the end of it.
 
 // lines that are not messages of the chat window: the messages of the program itself and the control lines
-export const NOT_CHAT = new Set(['@RS', '@CS', '@RT', '!VC', '!OCR', '!PLG']);
+export const NOT_CHAT = new Set(['@RS', '@CS', '@RT', '!VC', '!OCR', '!PLG', '!SND']);
 
 export class Ledger {
   constructor(max = 400) { this.max = max; this.list = []; this.n = 0; }

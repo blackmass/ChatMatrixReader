@@ -1,7 +1,14 @@
 // The translation of a tooltip of the game (core/tip_translate.js, tip_host.js): shown at once, the translation takes its place, closed by "@TH", by no "@TK" for a while and by the game not being
 // in front; kept by leader + words; a tooltip of another leader, or the same leader with other words, is translated again.
 import { check, eq } from './helpers.mjs';
-const { TipTr, parseShow, TIP_CODES } = await import('../app/core/tip_translate.js');
+const { TipTr: Raw, lfgOf } = await import('../app/core/tip_translate.js');
+const { TipFeed, parseTip, TIP_CODES } = await import('../app/core/tipfeed.js');
+// the way the host wires them (tip_host.js): the feed reads the lines, the translation is the consumer of the kind "lfg"; the old tests give lines, so the same wiring is here
+class TipTr extends Raw {
+  constructor(o) { super(o); this.feed = new TipFeed({ now: o.now }); this.feed.on('lfg', { show: tip => this.onShow(lfgOf(tip)), hide: (tip, why) => this.hideSerial(tip.serial, why) }); }
+  onLine(line) { this.feed.onLine(line); }
+  tick() { this.feed.tick(); super.tick(); }
+}
 const { startTips } = await import('../app/tip_host.js');
 const { DEFAULTS } = await import('../app/core/config.js');
 
@@ -19,10 +26,10 @@ function world({ skip = () => false } = {}) {
 }
 
 {
-  eq(TIP_CODES, ['@TS', '@TH', '@TK'], 'the three lines');
-  const p = parseShow(TS(5, 'Leader', '  hello there  '));
+  eq(TIP_CODES, ['@TS', '@TK', '@TH'], 'the three lines');
+  const p = lfgOf(parseTip(TS(5, 'Leader', '  hello there  ')));
   check(p && p.kind === 'lfg' && p.serial === 5 && p.leader === 'Leader' && p.text === 'hello there' && p.rect.left === 100 && p.rect.height === 150 && p.pw === 1920, 'a "@TS" line is read');
-  check(parseShow({ channel: '@TS', sender: 'lfg,5', text: 'x' }) === null && parseShow(TS(5, 'L', 'x', '1,2,0,4,1920,1080')) === null, 'a short line, or a place with no size, is nothing');
+  check(parseTip({ channel: '@TS', sender: 'lfg,5', text: 'x' }) === null && parseTip(TS(5, 'L', 'x', '1,2,0,4,1920,1080')) === null, 'a short line, or a place with no size, is nothing');
 }
 {
   // shown at once ("translating"), the translation takes its place
@@ -128,9 +135,9 @@ function world({ skip = () => false } = {}) {
 // ---- the words are read from a picture of their place (a comment of a party finder listing is a protected string: the addon cannot give it)
 {
   const CAP = (serial, leader, rect = '100,200,300,150,1920,1080,110,210,280,40') => ({ channel: '@TS', sender: `lfg,${serial},${leader},${rect}`, text: String(serial) });
-  const p = parseShow(CAP(7, 'Backk Stabzz'));
+  const p = lfgOf(parseTip(CAP(7, 'Backk Stabzz')));
   check(p && p.capture && p.capture.left === 110 && p.capture.width === 280 && p.text === '' && p.leader === 'Backk Stabzz', 'a "@TS" with the place of the words: they are to be read from the picture');
-  check(parseShow(TS(7, 'A', 'words')).capture === null, 'a "@TS" without it: the words are given');
+  check(lfgOf(parseTip(TS(7, 'A', 'words'))).capture === null, 'a "@TS" without it: the words are given');
 
   // OCR on: shown at once (translating), the words are read, translated, shown
   let clock = 100; const shown = [], hidden = []; const asked = [], reads = []; const readCbs = [], trCbs = [];

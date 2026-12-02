@@ -1,6 +1,6 @@
 // The browser windows of the mini browser and the bookmarks (config keys `browser_windows` and `bookmarks`): what is kept, and how what was read from the file is made right. The windows
 // of the plugins (a plugin that shows a page of the web) are not here: they are entries of the list of windows (kind 'web') with the addresses they may go to.
-//   browser window: { id, name, mode: 'mobile' | 'pc', start_kind: 'url' | 'last', start_url, last_url, persist, topmost, topmost_wow_only, lock_window, geometry }
+//   browser window: { id, name, mode: 'mobile' | 'pc', open_mode: 'never' | 'always', start_kind: 'url' | 'last', start_url, last_url, persist, topmost, topmost_wow_only, lock_window, geometry }
 //   (zoom: 0.3 .. 3, 1 = 100 %)
 //   Window 1 is the default window (mobile, Google): it is always there and is not deleted. At most MAX_BROWSERS windows.
 export const MAX_BROWSERS = 10;
@@ -15,7 +15,7 @@ export const isWebUrl = text => {
 };
 
 export const defaultBrowser = id => ({
-  id, name: '', mode: 'mobile', start_kind: 'url', start_url: START_URL, last_url: '', persist: false,
+  id, name: '', mode: 'mobile', open_mode: 'never', start_kind: 'url', start_url: START_URL, last_url: '', persist: false,
   topmost: true, topmost_wow_only: false, lock_window: false, geometry: '', zoom: 1, idle_alpha: 1, hide_ui: false, click_through: false,
   shift_scroll: false, ctrl_zoom: true, rclick_close: false, rclick_copy: true, remember_zoom: false,
 });
@@ -34,6 +34,7 @@ export function normalizeBrowsers(list) {
     const d = defaultBrowser(id);
     d.name = text(it.name, 40);
     d.mode = it.mode === 'pc' ? 'pc' : 'mobile';
+    d.open_mode = it.open_mode === 'always' ? 'always' : 'never';                                           // (when it opens: when the program starts, or only when the user opens it)
     d.start_kind = it.start_kind === 'last' ? 'last' : 'url';
     d.start_url = isWebUrl(text(it.start_url, 2000)) ? text(it.start_url, 2000) : START_URL;
     d.last_url = isWebUrl(text(it.last_url, 2000)) ? text(it.last_url, 2000) : '';

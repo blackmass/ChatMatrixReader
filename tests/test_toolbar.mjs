@@ -5,7 +5,8 @@ import * as winconf from '../app/core/winconf.js';
 import { normalize, DEFAULTS } from '../app/core/config.js';
 
 eq(LEGACY, ['research', 'voice', 'options'], 'the three buttons a window always had');
-eq(IDS, ['research', 'voice', 'options', 'capture'], 'the buttons there are');
+eq(IDS, ['research', 'voice', 'options', 'clear', 'capture'], 'the buttons there are');
+check(!LEGACY.includes('clear') && !listOf(undefined).includes('clear') && clean(['clear', 'x', 'clear']).join() === 'clear', 'the clear button is never there by itself: a window has it only when it chose it');
 check(IDS.every(id => TOOLS[id].cls && TOOLS[id].html && typeof TOOLS[id].title() === 'string' && typeof TOOLS[id].hint() === 'string'), 'every button has a class, a picture and two texts');
 
 // the list a window has

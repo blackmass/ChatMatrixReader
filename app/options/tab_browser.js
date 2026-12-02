@@ -46,6 +46,9 @@ const browserCard =
     { title: '브라우저 창', rows: [
       mine('name', '', { type: 'text', label: '이름', placeholder: '기본 이름', keywords: '브라우저 창 이름', show: hasWindow,
         note: '위의 목록과 번역창의 우클릭 메뉴에 이 이름이 보입니다. 비워 두면 기본 이름(첫 창은 모바일, 나머지는 브라우저 번호)을 씁니다.' }),
+      mine('open_mode', 'never', { type: 'select', label: '열리는 때', keywords: '열기 닫기 항상 시작 프로그램 켤 때', show: hasWindow,
+        options: [['always', '프로그램을 켤 때 항상'], ['never', '닫아 둠 (직접 열 때만)']],
+        hints: { always: '프로그램을 켤 때 열립니다. 닫으면 다시 켜거나 이 설정을 껐다 켤 때까지 닫혀 있습니다.', never: '번역창의 우클릭 메뉴나 채팅의 주소 링크로 직접 열 때만 열립니다.' } }),
       mine('mode', 'mobile', { type: 'select', label: '화면', keywords: '모바일 pc 데스크톱 컴퓨터 화면 에이전트 user agent', show: hasWindow,
         options: [['mobile', '모바일 화면'], ['pc', 'PC 화면']],
         hints: { mobile: '폰의 화면으로 보여 줍니다. 작은 창에 맞습니다.', pc: '컴퓨터의 화면으로 보여 줍니다. 모바일 화면이 없는 사이트나 넓게 봐야 하는 영상에 맞고, 창을 크게 하세요.' } }),

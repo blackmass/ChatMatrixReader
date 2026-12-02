@@ -336,3 +336,11 @@ const setup = (t = 100, session = 7, opts = {}) => { const bs = new BarScan(opts
   r = bs.scan(scene(msgs(['R1#9', 'G1#6', 'G1#7'])), REGION, 10.2);                // (the bottom picture changed and nothing else: no number of new messages fits)
   check(r.debug.trust === false && r.jobs.length === 0, 'the pictures do not fit the scan before: not read at the first sight');
 }
+
+{ // a quiet "@RT" (a guild Discord line: "12,q") is a numbered censored message for the bars, like "12"
+  const bs = setup(100, 7);
+  const e = bs.onLine({ channel: '@RT', text: '98,q', id: 1 }, 1);
+  const f = bs.onLine({ channel: '@RT', text: '99', id: 2 }, 1.1);
+  eq([e && e.seq, f && f.seq, bs.rt.map(x => x.seq)], [98, 99, [98, 99]], 'a quiet "@RT" counts like a normal one for the bars');
+  eq(bs.onLine({ channel: '@RT', text: 'x,q', id: 3 }, 2), null, 'and a wrong number is no line');
+}

@@ -12,11 +12,12 @@ import * as winconf from './winconf.js';
 import { tr } from './i18n.js';
 import { matchesSkipRegex, shouldTranslate, skipReason, routeFor, ROUTE_OFF } from './translate_rules.js';
 import { stripStamp } from './ocr.js';
+import { parseRt } from './ocr_state.js';
 import { notInstalledText, explainError, LOG_NAME } from './voice_text.js';
 
 export const MAIN = 1;
 export const SPEECH_CODES = winconf.SPEECH_CODES;
-export const TRANSLATED_CODES = [...SPEECH_CODES, '!VC', '!OCR'];
+export const TRANSLATED_CODES = [...SPEECH_CODES, '!VC', '!OCR', '!SND'];
 export const ANNOUNCE_COLOR_CODES = ['!AD', '!UN', '!CN'];
 export const PING_SYMBOLS = '◈⚑⚠⚔▼';
 export const SHOWN_CODE = { WT: 'W→', BT: 'B→' };
@@ -47,6 +48,7 @@ export function ocrFront(text) {
 // what stands in front of a line: nothing, like the game's chat, except "[1]" for numbered channels and an arrow for a whisper you sent
 // (square brackets, as the game writes a channel: "[1. General] [Name]: text"; 2.x / 3.0.x used round ones)
 export function codePrefix(code, mode) {
+  if (code === '!SND') return '';                                          // (its label is a part of its words, see build)
   if (mode === 'nochan' || mode === 'body') return '';
   if (code === '!VC') return '[' + tr('음성') + '] ';
   if (code === '!OCR') return '[OCR] ';                                // (a line read from the picture of the screen: marked, it can be wrong)
@@ -193,6 +195,9 @@ export class Pipeline {
     if (code.startsWith('!') && body.includes('%s') && sender) { body = body.split('%s').join(sender); sender = ''; }
     let pieces = fromSegments(chattext.segmentsTips(body, !code.startsWith('!')));
     if (protectedText) pieces = [piece(body.slice(0, 1), { role: 'protmark' }), piece(body.slice(1))];
+    // the text that was sent: its label is a part of its WORDS, not of the head of the line. The head stays on the first line of the group, so with the translation put above the original the label
+    // "[보내기]" would have stood in front of the translation, next to "[재번역]"; as a part of the words each label stays with its own text, in either order
+    if (code === '!SND') pieces.unshift(piece('[' + tr('보내기') + '] '));
     if (code === '!PG' && pieces.length && PING_SYMBOLS.includes(pieces[0].text.slice(0, 1)) && pieces[0].text && pieces[0].role === null && pieces[0].quality === null) {
       const first = pieces[0];
       const sym = [...first.text][0];
@@ -213,7 +218,7 @@ export class Pipeline {
       pieces: withGuild(pieces), local: both ? withGuild(fromSegments(chattext.segmentsTips(body, false))) : [],
       plain, plain_original: chattext.plain(body, true), translatable, both, protected: protectedText,
     };
-    return { chat, masked, names, quals, tips };
+    return { chat, masked, names, quals, tips, head: code === '!SND' ? '[' + tr('재번역') + '] ' : undefined };     // (!SND: the translation is the re-translation: it carries its label, like the front of an OCR line)
   }
 
   // A line read from the picture of the screen: what the game wrote in front of the words (the time, the channel, the name, all in square brackets) is not translated and does not
@@ -239,10 +244,11 @@ export class Pipeline {
   reserveOcr(line) {
     const hook = this.ocrHook;
     if (!hook || !hook.reading()) return [];
-    const t = Number(String(line.text ?? '').trim());
-    if (!Number.isFinite(t) || this.ocrSeats.has(t)) return [];
+    const rt = parseRt(line.text);
+    if (!rt || this.ocrSeats.has(rt.t)) return [];
+    const t = rt.t;
     const cfg = this.getCfg(), stamp = this.clock(), events = [];
-    const note = hook.begin ? hook.begin() : null;
+    const note = hook.begin && !rt.quiet ? hook.begin() : null;                  // (a quiet one - a guild Discord line - tells nothing of a beginning)
     if (note) events.push({ type: 'Notice', kind: 'system', text: note, stamp, replace: false, tag: '' });
     const targets = this.targetsFor('!OCR', cfg);
     if (!targets.length) return events;

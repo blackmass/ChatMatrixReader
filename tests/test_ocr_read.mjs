@@ -137,3 +137,45 @@ eq(['[17:08:44] [받은귓말] [Kal Vados]: hi', '17:08:44 [받은귓말] hi', '
   const line = await ai.read(IMG, { w: 400, rows: 1 });
   check(line === 'LFM full have key', 'a chat line is read as before (the time is taken away, the rows are one line): ' + line);
 }
+
+// ---- a server of the user's own that sees pictures (ocr_read 'custom')
+{
+  const { OCR_CUSTOM_PRESETS, customSettings, customProblem, buildCustomRequest, AiReader } = r;
+  const { READERS, reader, remoteReader } = await import('../app/core/ocr.js');
+  const { normalize } = await import('../app/core/config.js');
+  const GEM = OCR_CUSTOM_PRESETS['Gemini (그림)'], CLA = OCR_CUSTOM_PRESETS['Claude (그림)'];
+  const gem = o => cfg({ ocr_read: 'custom', ocr_custom_url: GEM[0], ocr_custom_headers: GEM[1], ocr_custom_body: GEM[2], ocr_custom_path: GEM[3], ocr_custom_key: 'gk', ...o });
+  check(READERS().some(x => x[0] === 'custom') && reader({ ocr_read: 'custom' }) === 'custom' && remoteReader({ ocr_read: 'custom' }) && remoteReader({ ocr_read: 'ai' }) && !remoteReader({ ocr_read: 'windows' }), 'custom: a way to read, chosen by ocr_read, a server that reads pictures');
+  eq([normalize({ ocr_read: 'custom' }).ocr_read, normalize({ ocr_read: 'x' }).ocr_read === 'custom', normalize({}).ocr_custom_url, normalize({ ocr_custom_body: 5 }).ocr_custom_body], ['custom', false, '', ''], 'custom: the setting is kept, a wrong value is the default, the boxes are texts');
+  for (const [name, p] of Object.entries(OCR_CUSTOM_PRESETS)) { let ok = true; try { JSON.parse(p[1]); JSON.parse(p[2]); } catch { ok = false; } check(ok && /^https:\/\//.test(p[0]) && p[2].includes('{image}') && p[2].includes('{mime}') && p[2].includes('{system}') && p[3].length > 0, 'custom: the preset ' + name + ' is a request with the places for the picture'); }
+  // the address, key and headers follow the translation tab when empty; the body and the path are its own
+  const f = customSettings(cfg({ ocr_read: 'custom', custom_url: 'https://t.example/v1', custom_key: 'tk2', custom_headers: '{"X": "{key}"}', ocr_custom_body: '{}', ocr_custom_path: 'a' }));
+  eq([f.url, f.key, f.headers, f.body, f.path], ['https://t.example/v1', 'tk2', '{"X": "{key}"}', '{}', 'a'], 'custom: empty address, key and headers are the ones of the translation tab');
+  const own = customSettings(cfg({ ocr_read: 'custom', custom_url: 'https://t.example/v1', ocr_custom_url: 'https://o.example/x', ocr_custom_key: ' ok ', custom_key: 'tk2' }));
+  eq([own.url, own.key], ['https://o.example/x', 'ok'], 'custom: its own address and key win');
+  eq(customSettings(cfg({ ocr_read: 'custom' })).headers, '{}', 'custom: no headers anywhere: none');
+  // what is wrong
+  const bad = o => customProblem(gem(o));
+  eq([bad({}), !!bad({ ocr_custom_url: '', custom_url: '' }), !!bad({ ocr_custom_headers: '[1]' }), !!bad({ ocr_custom_headers: '{' }), !!bad({ ocr_custom_body: '{' }), !!bad({ ocr_custom_path: '' }), !!bad({ ocr_custom_key: '', custom_key: '' })], ['', true, true, true, true, true, true], 'custom: what cannot work is told (address, headers, body, place, key)');
+  // the Gemini request: the picture goes into the body as base64, the key into the header, the prompt into the system instruction
+  const q = buildCustomRequest(gem(), IMG);
+  eq([q.url, q.headers, q.body.contents[0].parts[0].inlineData, q.body.systemInstruction.parts[0].text === DEFAULTS.ocr_prompt, q.path], [GEM[0], { 'x-goog-api-key': 'gk' }, { mimeType: 'image/png', data: 'AAAA' }, true, GEM[3]], 'custom: Gemini: the picture, the key and the prompt are in their places');
+  const c = buildCustomRequest(cfg({ ocr_read: 'custom', ocr_custom_url: CLA[0], ocr_custom_headers: CLA[1], ocr_custom_body: CLA[2], ocr_custom_path: CLA[3], ocr_custom_key: 'ck' }), IMG, { prompt: 'READ' });
+  eq([c.headers, c.body.messages[0].content[0].source, c.body.system, c.body.thinking], [{ 'x-api-key': 'ck', 'anthropic-version': '2023-06-01' }, { type: 'base64', media_type: 'image/png', data: 'AAAA' }, 'READ', { type: 'disabled' }], 'custom: Claude: the picture, the headers, the prompt of the call');
+  const oa = buildCustomRequest(cfg({ ocr_read: 'custom', ocr_custom_url: 'http://localhost:1234/v1/chat/completions', ocr_custom_headers: '{"Authorization": "Bearer {key}"}', ocr_custom_key: 'k',
+    ocr_custom_body: '{"messages": [{"role": "system", "content": "{system}"}, {"role": "user", "content": [{"type": "image_url", "image_url": {"url": "{imageurl}"}}]}]}', ocr_custom_path: 'choices.0.message.content' }), IMG);
+  eq([oa.body.messages[1].content[0].image_url.url, oa.headers.Authorization], ['data:image/png;base64,AAAA', 'Bearer k'], 'custom: {imageurl} is the whole data address (the OpenAI way)');
+  const two = buildCustomRequest(cfg({ ocr_read: 'custom', ocr_custom_url: 'https://x.example/', ocr_custom_headers: '{"a": "{key1}", "b": "{key2}"}', ocr_custom_key: 'id:secret', ocr_custom_body: '{"t": "{text}"}', ocr_custom_path: 'p' }), IMG);
+  eq([two.headers, two.body], [{ a: 'id', b: 'secret' }, { t: '{text}' }], 'custom: key1 and key2 are the two halves of the key; a place the reading has no value for stays as it is');
+  // the reader: what is sent, where the words are read from
+  { const sent = [], http = { json: async (url, body, headers) => { sent.push({ url, body, headers }); return { candidates: [{ content: { parts: [{ text: '[1] [Bob]: LF2M tank' }] } }] }; } };
+    const text = await new AiReader({ http, getCfg: () => gem() }).read(IMG, { w: 300, rows: 1, lineH: 12 });
+    eq([text, sent.length, sent[0].url, sent[0].body.contents[0].parts[0].inlineData.data, Object.hasOwn(sent[0].body, 'model')], ['[1] [Bob]: LF2M tank', 1, GEM[0], 'AAAA', false], 'custom: the reader sends the request of the user and reads the words from the place that was given'); }
+  { const http = { json: async () => ({ other: 1 }) }; let err = '';
+    try { await new AiReader({ http, getCfg: () => gem() }).read(IMG, {}); } catch (e) { err = String(e.message); }
+    check(/candidates\.0\.content\.parts\.0\.text/.test(err), 'custom: an answer without that place says which place was not found'); }
+  { let err = ''; try { await new AiReader({ http: { json: async () => ({}) }, getCfg: () => gem({ ocr_custom_body: '{' }) }).read(IMG, {}); } catch (e) { err = String(e.message); }
+    check(/본문/.test(err), 'custom: settings that cannot work are told before anything is sent'); }
+  { const sent = []; await new AiReader({ http: { json: async (u, b) => { sent.push(b); return { candidates: [{ content: { parts: [{ text: 'a tooltip' }] } }] }; } }, getCfg: () => gem() }).read(IMG, {}, null, { prompt: 'CAPTURE', free: true });
+    eq(sent[0].systemInstruction.parts[0].text, 'CAPTURE', 'custom: the manual capture uses the same server with its own prompt'); }
+}

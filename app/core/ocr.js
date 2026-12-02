@@ -12,8 +12,9 @@ export const WHEN_HINTS = {
 };
 
 // who reads (the letters). The engines of the system are in the program; the ones that are added later come as extensions (extensions/ocr)
-export const READERS = () => [['ai', 'AI 서버 (그림을 보는 모델)'], isMac ? ['vision', 'macOS Vision'] : ['windows', 'Windows OCR']];
-export const READER_READY = { ai: true, windows: true, vision: true };
+export const READERS = () => [['ai', 'AI 서버 (그림을 보는 모델)'], ['custom', '직접 설정한 서버 (그림을 보는 모델)'], isMac ? ['vision', 'macOS Vision'] : ['windows', 'Windows OCR']];
+export const READER_READY = { ai: true, custom: true, windows: true, vision: true };
+export const remoteReader = cfg => reader(cfg) === 'ai' || reader(cfg) === 'custom';          // (a server that sees pictures reads: the AI server or the one of the user's own)
 
 export const reader = cfg => (READERS().some(r => r[0] === cfg.ocr_read) ? cfg.ocr_read : 'ai');
 export const readerWhy = id => (READER_READY[id] === false ? '아직 만들고 있습니다' : '');

@@ -69,6 +69,7 @@ export const DEFAULTS = {
     send_route: 'default',   // the translation method for sending: 'default' = the translation tab's | google_free | google | openai | custom
     send_lang: 'English',
     send_hotkey: 'Shift+Enter',
+    send_back_check: false,  // with send_show_log: the sent text is shown as a line of its own ("[보내기]") and translated back into the target language under it ("[재번역]"), to check what was sent
     send_show_log: false,   // show the translated text sent (the '↗' line) in the window; off: it comes back as a chat line
     send_autopaste: false,   // press Ctrl+V in the game for you (off: you press it)
     send_place: 'auto',   // where the input line opens: auto (under the window, above it when under it would be cut off) | below | above
@@ -99,7 +100,7 @@ export const DEFAULTS = {
     bg_opacity: 0.99,   // background (the dark area; at most 99 %: winconf.js MAX_BG_OPACITY)
     text_opacity: 1.0,   // text, title bar, scrollbar
     topmost: true,   // above every other window
-    snip_hide: false,                      // the centers (the windows that draw the translation windows over the game) are hidden while the screen capture tool of Windows is used (docs/HANDOFF.md 4-0aj)
+    overlay_hide: 'off',                   // off | capture | away: the centers (the windows that draw the translation windows over the game), their blur windows and the web windows are hidden while the screen capture tool of Windows is used (capture), or also whenever the game is running and not in front (away) (docs/HANDOFF.md 4-0aj, 4-0ap)
     exit_with_game: false,   // quit this program 5 s after the game has been closed
     topmost_wow_only: false,   // only just above the game window, behind all other windows
     wow_window_title: 'World of Warcraft',
@@ -162,10 +163,11 @@ export const DEFAULTS = {
     chat_links: true,                      // 3.2: a web address in the chat is a link: [discord.gg/abc] (a click asks where to open it). Off: it stays plain text
     ocr_enabled: false,                    // 3.3: OCR assist (reads the chat from the screen when the addon cannot give it, and a region the user picks). Off until the user turns it on
     ocr_when: 'ondemand',                  // ondemand | resident (see core/ocr.js)
-    ocr_read: isMac ? 'vision' : 'windows', // who reads the letters: ai | windows | vision. The system's own engine by default (Windows OCR; on a Mac macOS Vision, which is not ready yet: see core/ocr.js)
+    ocr_read: isMac ? 'vision' : 'windows', // who reads the letters: ai | custom | windows | vision. The system's own engine by default (Windows OCR; on a Mac macOS Vision, which is not ready yet: see core/ocr.js)
     ocr_win_lang: '',                      // the language Windows OCR reads (a language tag: ko, en-US); empty = the languages of the Windows user (docs/HANDOFF.md 4-0j)
     ocr_x2: false,                  // Windows OCR and macOS Vision: the picture is made 2 times as large before it is read (it can help with small letters). Off by default; not the AI reader (it gets its own picture)
     ocr_ai_url: '', ocr_ai_model: '', ocr_ai_key: '',   // the AI server that reads: empty = the one of the translation tab
+    ocr_custom_preset: '', ocr_custom_url: '', ocr_custom_key: '', ocr_custom_headers: '', ocr_custom_body: '', ocr_custom_path: '',   // the server of the user's own that reads (ocr_read 'custom'): the address, the key and the headers are the ones of the custom server of the translation tab when empty; the body (JSON with {image} {mime} {imageurl} {system}) and the place of the words in the answer are its own
     ocr_ai_parallel: 1,                    // how many readings go to the AI server at the same time (1..4); 1 unless the server answers side by side
     ocr_region: null,                      // the region the user picked to read: { x, y, w, h, gw, gh } in pixels of the game window (gw, gh: its size then) | null
     ocr_cap_hotkey: '',                    // the hotkey of the manual capture ("Ctrl+Q"); empty = none (the menu of a translation window starts it too). The user sets it
@@ -221,13 +223,16 @@ export function normalize(saved) {
   cfg.capture_mode = cfg.capture_mode === 'window' ? 'window' : 'screen';
   cfg.ocr_enabled = cfg.ocr_enabled === true;
   if (!['ondemand', 'resident'].includes(cfg.ocr_when)) cfg.ocr_when = 'ondemand';
-  if (!['ai', 'windows', 'vision'].includes(cfg.ocr_read)) cfg.ocr_read = isMac ? 'vision' : 'windows';
+  for (const k of ['ocr_custom_preset', 'ocr_custom_url', 'ocr_custom_key', 'ocr_custom_headers', 'ocr_custom_body', 'ocr_custom_path']) cfg[k] = typeof cfg[k] === 'string' ? cfg[k] : '';
+  if (!['ai', 'custom', 'windows', 'vision'].includes(cfg.ocr_read)) cfg.ocr_read = isMac ? 'vision' : 'windows';
   delete cfg.ocr_split;                                                   // (an option that was taken out: the lines are always found by the program from the picture)
   cfg.ocr_x2 = cfg.ocr_x2 === true;
   cfg.ocr_win_lang = typeof cfg.ocr_win_lang === 'string' ? cfg.ocr_win_lang.trim().slice(0, 20) : '';
   cfg.ocr_ai_parallel = Math.min(4, Math.max(1, Math.round(Number(cfg.ocr_ai_parallel) || 1)));
   cfg.ocr_region = cleanRegion(cfg.ocr_region);
-  cfg.snip_hide = cfg.snip_hide === true;
+  if (!own(s, 'overlay_hide') && s.snip_hide === true) cfg.overlay_hide = 'capture';
+  if (!['off', 'capture', 'away'].includes(cfg.overlay_hide)) cfg.overlay_hide = 'off';          // (snip_hide: the yes/no of the first version of the option)
+  delete cfg.snip_hide;
   cfg.ocr_cap_hotkey = (() => { const t = String(cfg.ocr_cap_hotkey ?? '').trim(); if (!t) return ''; try { return hotkeys.normalize(t); } catch { return ''; } })();     // (a hotkey that does not parse is no hotkey)
   if (!(cfg.ocr_prompt || '').trim()) cfg.ocr_prompt = DEFAULT_OCR_PROMPT;
   if (!(cfg.ocr_cap_prompt || '').trim()) cfg.ocr_cap_prompt = DEFAULT_CAPTURE_PROMPT;

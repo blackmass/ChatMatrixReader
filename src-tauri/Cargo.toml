@@ -1,6 +1,6 @@
 [package]
 name = "chatmatrix-reader"
-version = "3.2.2"
+version = "3.2.3"
 edition = "2021"
 
 [build-dependencies]
@@ -12,6 +12,7 @@ tauri = { version = "2", features = ["custom-protocol", "tray-icon", "image-ico"
 tauri-plugin-global-shortcut = "2"
 tauri-plugin-clipboard-manager = "2"
 tauri-plugin-http = "2"
+flate2 = "1"                       # the unpacking of a gzip answer for a plugin (plugin_fetch asks for gzip itself: reqwest here has no gzip feature)
 serde_json = "1"
 
 # sound diagnostics / capture (Windows only; Tauri already pulls in this crate, the version is pinned so there is a single copy)
@@ -30,7 +31,7 @@ features = [
   "Win32_System_Diagnostics_ToolHelp", "Win32_System_Threading", "Win32_System_Variant",
   # the capture of the game window (wgc.rs): Windows Graphics Capture and the graphics card
   "Graphics_Capture", "Graphics_DirectX", "Graphics_DirectX_Direct3D11", "Foundation", "Foundation_Metadata", "Security_Authorization_AppCapabilityAccess",
-  "Win32_Graphics_Direct3D", "Win32_Graphics_Direct3D11", "Win32_Graphics_Dxgi", "Win32_Graphics_Dxgi_Common", "Win32_Graphics_Dwm",
+  "Win32_Graphics_Direct3D", "Win32_Graphics_Direct3D_Fxc", "Win32_Graphics_Direct3D11", "Win32_Graphics_Gdi", "Win32_UI_WindowsAndMessaging", "Win32_System_LibraryLoader", "Win32_Graphics_Dxgi", "Win32_Graphics_Dxgi_Common", "Win32_Graphics_Dwm",
   "Win32_System_WinRT", "Win32_System_WinRT_Direct3D11", "Win32_System_WinRT_Graphics_Capture",
   # Windows OCR (ocr_win.rs): the text recognition of Windows
   "Media_Ocr", "Globalization", "Graphics_Imaging", "Storage_Streams", "Foundation_Collections",

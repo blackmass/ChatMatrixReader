@@ -46,5 +46,9 @@ check(bad === 0, `theme/fade: ${bad} of ${G.theme.length} differ`);
   // the 3.x form: a line with no right-hand text is one cell over both columns (the golden form above has an empty second cell)
   const w = theme.tipHtml(['plain', 'Head\fPlate'], true);
   check(w.includes('<tr><td colspan=2><span style="color:#ffffff">plain</span></td></tr>') && w.includes('<td align="right">'), 'theme/tipHtml wide: a line of its own spans both columns, a two-sided line keeps its two cells');
+  // the colour goes on after the right-hand separator (the addon writes a marker only where the colour changes): the sell price whose label is gold has its gold coin gold too
+  const money = theme.tipHtml(['\x0b<Sell Price\x0c1g\x0b1 \x0b>47s\x0b1 \x0b?43c'], true);
+  check(money.includes('<td><span style="color:#ffd100">Sell Price</span></td>') && money.includes('<td align="right"><span style="color:#ffd100">1g</span><span style="color:#ffffff"> </span><span style="color:#c7c7cf">47s</span><span style="color:#ffffff"> </span><span style="color:#eda55f">43c</span></td>'), 'theme/tipHtml: the colour of the left text goes on into the right text (1g is gold)');
+  check(theme.tipHtml(['Head\x0c\x0b>Plate'], true).includes('<td align="right"><span style="color:#c7c7cf">Plate</span></td>'), 'theme/tipHtml: a colour set at the start of the right text is its own');
   check(theme.tipHtml(['plain']) === theme.tipHtml(['plain'], false) && theme.tipHtml(['plain']).includes('<td></td>'), 'theme/tipHtml: the golden form is the default');
 }

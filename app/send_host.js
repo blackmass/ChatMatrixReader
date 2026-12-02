@@ -13,8 +13,9 @@ const invoke = window.__TAURI__.core.invoke;
 const clipboard = window.__TAURI__.clipboardManager;
 const VK_RETURN = 0x0D;
 
-// settings: cfg(); translator: .translateOutgoing(cfg, text); capture: { game: {found, hwnd, title} }; system(text): a line in the main window
-export function startSend({ settings, translator, capture, system }) {
+// settings: cfg(); translator: .translateOutgoing(cfg, text); capture: { game: {found, hwnd, title} }; system(text): a line in the main window;
+// sentLine(text): the text that was sent as a line of its own ("[보내기]", translated back under it: the option "보낸 말 재번역 확인"); without it the '↗' line is used
+export function startSend({ settings, translator, capture, system, sentLine = null }) {
   // one look at the keyboard per tick (all the questions of a tick are answered from it)
   let snap = null, snapAt = 0, snapKey = '';
   async function state(vk = 0) {
@@ -49,7 +50,7 @@ export function startSend({ settings, translator, capture, system }) {
     busyBox: text => emit('input-busy', { text }),
     readyBox: label => emit('input-ready', { label }),
     say: text => system(text),
-    showSent: text => system('↗ ' + text),
+    showSent: (text, cfg) => ((cfg && cfg.send_back_check && sentLine) ? sentLine(text) : system('↗ ' + text)),
     putClipboard: async text => { try { await clipboard.writeText(text); return true; } catch (e) { log.warn('클립보드: ' + e); return false; } },
     focusGame: async g => !!(await invoke('focus_window', { hwnd: g.hwnd, paste: false, delayMs: 0 })),
     paste: async () => !!(await invoke('send_paste')),

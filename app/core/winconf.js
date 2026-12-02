@@ -8,7 +8,7 @@ import { clean as cleanTools } from './toolbar.js';
 export const SPEECH_CODES = ['!MS', '!MY', '!ME', '!MW', '!MP', '!BE', '!BW'];
 export const ETC = '!ETC';
 export const KNOWN = ['S', 'Y', 'E', 'P', 'PL', 'R', 'RL', 'RW', 'I', 'IL', 'G', 'O', 'W', 'B', 'WT', 'BT', 'CM',
-  ...Array.from({ length: 10 }, (_, i) => `C${i + 1}`), '!NPC', '!VC', '!OCR', '!PLG'];
+  ...Array.from({ length: 10 }, (_, i) => `C${i + 1}`), '!NPC', '!VC', '!OCR', '!PLG', '!SND'];
 export const VOICE_ID = 2;
 export const ALIGNS = ['left', 'center', 'right'];
 export const HEADS = ['detail', 'basic', 'nochan', 'body'];

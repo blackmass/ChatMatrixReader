@@ -18,7 +18,7 @@ import { tr } from './i18n.js';
 export const DEADLINE_S = 2;
 const BAD = n => !Number.isFinite(n) || n < 0;
 
-// io: the same as the send box has: translate(cfg, raw, done) putClipboard(text) paste() say(text, error) showSent(text) game() gameIsFront(game)
+// io: the same as the send box has: translate(cfg, raw, done) putClipboard(text) paste() say(text, error) showSent(text, cfg) game() gameIsFront(game)
 // onHold(bool): the state of the addon's option
 export class InGameInput {
   constructor({ getCfg, io, onHold = () => {}, now = () => performance.now() / 1000 }) {
@@ -64,7 +64,7 @@ export class InGameInput {
       if (err) { await this.io.say('⚠ ' + err, true); return; }
       if (!(await this.io.putClipboard(res.text))) { await this.io.say('⚠ ' + tr('클립보드에 복사하지 못했습니다'), true); return; }
       log.info(`게임 입력칸 번역 #${req.n}: 클립보드에 복사 (${new TextEncoder().encode(res.text).length}바이트)`);
-      if (cfg.send_show_log ?? false) await this.io.showSent(res.text);
+      if (cfg.send_show_log ?? false) await this.io.showSent(res.text, cfg);
       if (res.note) await this.io.say(res.note);
       if (cfg.send_autopaste) {
         const g = await this.io.game();

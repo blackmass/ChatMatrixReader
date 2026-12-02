@@ -3,12 +3,17 @@
 // it load only its own files. The frame has no way to the exe; it sends messages and this file answers them through the bridge of that plugin (core/pluginbridge.js), which checks
 // the permission and the limits of every call. The look of the plugin tab is the options window's job; this file gives it the state and takes its commands:
 //   event 'plugin-state' { plugins: [ { id, ok, errors, warnings, manifest, enabled, running, missing, granted, options, lastError } ] }   (also on 'plugin-hello')
-//   event 'plugin-command' { cmd: 'rescan' | 'enable' | 'disable' | 'grant' | 'option' | 'hash' | 'logs', id, ... }  ->  answers: 'plugin-result' { cmd, id, ... }
-import { parseManifest, missing as missingOf, permsKey, cleanOptionValue, optionValues, validHost, MAX_USER_HOSTS, MAX_REQUESTS } from './core/plugins.js';
+//   event 'plugin-command' { cmd: 'rescan' | 'enable' | 'disable' | 'grant' | 'option' | 'logs', id, ... }  ->  answers: 'plugin-result' { cmd, id, ... }
+import { buildRegistry, validDir, missing as missingOf, permsKey, cleanOptionValue, optionValues, validHost, MAX_USER_HOSTS, MAX_REQUESTS } from './core/plugins.js';
 import * as winconf from './core/winconf.js';
 import { Watchdog, PING_MS } from './core/watchdog.js';
 import { PluginBridge, PluginError } from './core/pluginbridge.js';
 import { log } from './core/log.js';
+import { parseItems, parseDone } from './core/gamedata.js';
+import { routePlugin } from './core/actions.js';
+import { startTooltips } from './tooltip_host.js';
+import * as pluginfiles from './core/pluginfiles.js';
+import { tooltipMessage } from './core/tooltip.js';
 import { tr } from './core/i18n.js';
 import { LIGHT_BLUE, TIP_SEP, plain as plainText } from './core/chattext.js';
 import { encodeBGRA } from './imgenc.js';
@@ -26,7 +31,7 @@ const withDefaults = headers => { const have = new Set((headers || []).map(([k])
 const restKey = g => JSON.stringify({ ...(g || {}), net: undefined, netAny: undefined });
 const SAVE_DELAY_MS = 400;
 
-export function startPlugins({ settings, files, publish, pipeline, invoke, emit, listen, widgets = null, windows = null, capture = null, doc = document, win = window }) {
+export function startPlugins({ settings, files, publish, pipeline, invoke, emit, listen, widgets = null, windows = null, capture = null, tips = null, doc = document, win = window }) {
   const registry = new Map();                  // id -> { id, ok, errors, warnings, manifest }
   const running = new Map();                   // id -> { frame, bridge, token, granted, options }
   const logs = new Map();                      // id -> [text]
@@ -65,27 +70,28 @@ export function startPlugins({ settings, files, publish, pipeline, invoke, emit,
 
   function summary(id) {
     const r = registry.get(id), e = entry(id);
-    return { id, ok: !!(r && r.ok), errors: r ? r.errors : [], warnings: r ? r.warnings : [], manifest: r ? r.manifest : null, enabled: !!e.enabled, running: running.has(id),
+    return { id, dir: r ? r.dir || id : '', ok: !!(r && r.ok), errors: r ? r.errors : [], warnings: r ? r.warnings : [], manifest: r ? r.manifest : null, enabled: !!e.enabled, running: running.has(id),
       missing: r && r.ok ? missingOf(r.manifest, e.granted) : [], granted: e.granted || {}, gone: !registry.has(id), requested: Array.isArray(e.requested) ? e.requested : [], web: { cookies: !!(webEntry(id) || {}).cookies }, webOpen: web.isOpen(id), options: r && r.ok ? optionValues(r.manifest, e.options) : (e.options || {}), lastError: lastError.get(id) || '',
       review: !!(r && r.ok && e.asked !== permsKey(r.manifest)) };       // review: nobody has decided about what it asks for yet (shown quietly in the plugin tab; the user is asked only when they turn the plugin on)
   }
+  const dirOf = id => (registry.get(id) || {}).dir || id;                  // (the folder of a plugin: its files, its pages)
   const allIds = () => [...new Set([...registry.keys(), ...Object.keys(entries())])].sort();
   const publishState = () => emit('plugin-state', { plugins: allIds().map(summary) });
 
   // ---- the folders
+  // Every folder of plugins/ is looked at: the id of a plugin is the one in its plugin.json (the name of the folder is the user's own); the same id in two folders: neither runs (core/plugins.js buildRegistry)
   async function scan() {
-    const found = new Set();
+    const read = [];
     let names = [];
     try { names = await files.list('plugins'); } catch { /* no plugins folder */ }
     for (const n of names) {
       if (!n.endsWith('/')) continue;
-      const id = n.slice(0, -1);
-      found.add(id);
+      const dir = n.slice(0, -1);
       let text = null;
-      try { text = await files.read(`plugins/${id}/plugin.json`); } catch { /* unreadable */ }
-      registry.set(id, text === null ? { id, ok: false, errors: ['plugin.json is not there'], warnings: [], manifest: null } : { id, ...parseManifest(text, id) });
+      if (validDir(dir)) { try { text = await files.read(`plugins/${dir}/plugin.json`); } catch { /* unreadable */ } }
+      read.push({ dir, text });
     }
-    for (const id of [...registry.keys()]) if (!found.has(id)) registry.delete(id);
+    registry.clear(); for (const [k, v] of buildRegistry(read)) registry.set(k, v);
     pruneWindows();
     moveWebCookies();
     await reconcile();
@@ -95,7 +101,8 @@ export function startPlugins({ settings, files, publish, pipeline, invoke, emit,
   // ---- running
   const post = { send: (frame, msg) => { try { frame.contentWindow.postMessage(msg, '*'); } catch { /* the frame is gone */ } } };          // (the tests replace `send`)
   const sendTo = (frame, msg) => post.send(frame, msg);
-  const storePath = id => `plugin-data/${id}.json`;
+  const storePath = id => pluginfiles.storePath(dirOf(id));
+  const oldStorePath = id => pluginfiles.oldStorePath(id);
 
   // ---- the chat for the plugins that may read it (permission chat.read): the lines the program read, the notices that a line could not be read, and that the restriction is over. They are only watched here (the
   // pipeline goes its own way). What a plugin gets is plain: { kind: 'line', channel, sender, text } | { kind: 'restricted', channel } | { kind: 'over' }; its own lines ("!PLG") and the commands are not told.
@@ -108,11 +115,30 @@ export function startPlugins({ settings, files, publish, pipeline, invoke, emit,
     if (line.channel.startsWith('!') || line.channel.startsWith('@') || typeof line.text !== 'string') return null;
     return { kind: 'line', channel: line.channel, sender: String(line.sender || '').slice(0, 40), text: plainText(line.text).slice(0, 500) };
   };
+  // item data that the addon sends for a request file (permission gamedata): "@IR" rows and "@RD" the end; the lines are commands, the plugins that may have them get them parsed (core/gamedata.js)
+  const gameEvent = line => {
+    if (!line || (line.channel !== '@IR' && line.channel !== '@RD')) return null;
+    if (line.channel === '@IR') { const v = parseItems(line.sender, line.text); return v ? { kind: 'items', ...v } : null; }
+    const v = parseDone(line.sender, line.text);
+    return v ? { kind: 'done', ...v } : null;
+  };
   if (pipeline && typeof pipeline.observe === 'function') pipeline.observe(line => {
+    const ge = gameEvent(line);
+    if (ge) { for (const run of running.values()) if (run.bridge.eff.gamedata) sendTo(run.frame, { cmr: 1, event: 'gamedata', value: ge }); return; }
     const ev = chatEvent(line);
     if (!ev) return;
     if (ev.kind === 'line') { recent.push({ channel: ev.channel, sender: ev.sender, text: ev.text }); if (recent.length > RECENT_KEEP) recent.shift(); }
     for (const run of running.values()) if (run.bridge.eff['chat.read']) sendTo(run.frame, { cmr: 1, event: 'chat', value: ev });
+  });
+
+  // the item tooltips of the game (the feed of tip_host.js) for the plugins that may see them (permission tooltip), and what they add next to them (tooltip_host.js, core/tooltip.js)
+  const tooltips = tips && tips.feed ? startTooltips({ feed: tips.feed, capture: capture || { game: null }, emit, notify: (kind, value) => { let n = 0; for (const run of running.values()) if (run.bridge.eff.tooltip) { sendTo(run.frame, tooltipMessage(kind, value)); n++; } if (kind === 'show' && value.kind === 'item') log.info(`툴팁 알림: 아이템 ${value.item.id} → 플러그인 ${n}개 (권한이 허용된 실행 중인 것)`); return n; } }) : null;
+  // the tooltip of an item link in a translation window (it has the name only): the window asks, the plugins add their lines, the html goes back to the window that asked (core/tooltip.js askLink)
+  listen('link-tip-ask', ev => {
+    const { token, name } = ev.payload || {};
+    if (typeof token !== 'string' || typeof name !== 'string' || !name) return;
+    const reply = html => emit('link-tip-reply', { token, html });
+    if (tooltips) tooltips.hub.askLink(name, reply); else reply('');
   });
 
   function hooksFor(id, manifest) {
@@ -137,6 +163,8 @@ export function startPlugins({ settings, files, publish, pipeline, invoke, emit,
       fetch: async (r, hosts) => invoke('plugin_fetch', { url: r.url, method: r.method, headers: withDefaults(r.headers), body: r.body, hosts, maxBytes: r.max }),
       log: text => note(id, text),
       chatRecent: n => recent.slice(-n),
+      tooltipShow: (tid, lines) => !!(tooltips && tooltips.hub.setBlock(id, manifest.name, tid, lines)),
+      tooltipHide: tid => { if (tooltips) tooltips.hub.clearBlock(id, tid); },
       captureInfo: async () => (capture ? capture.clientSize() : null),
       captureGrab: async ({ x, y, w, h, scale, format }) => {          // a part of the game window as a picture file (the way the screen is read now: the window of the game, or the screen)
         if (!capture) throw new Error('the reading of the screen is not there');
@@ -159,13 +187,14 @@ export function startPlugins({ settings, files, publish, pipeline, invoke, emit,
       widgetRegister: def => { if (!widgets) throw new Error('the widgets of the program are not there'); widgets.registerDef(def); note(id, `widget registered: ${def.id}`); },
       readSvg: async path => {                                            // a .svg file of the plugin's folder (kept until the plugin is stopped)
         const key = id + '/' + path; if (svgCache.has(key)) return svgCache.get(key);
-        const text = await files.read(`plugins/${id}/${path}`);
+        const text = await files.read(`plugins/${dirOf(id)}/${path}`);
         if (text === null || text === undefined) throw new Error(`${path}: no such file`);
         svgCache.set(key, text); return text;
       },
       widgetUpdate: (wid, patch) => { if (widgets) widgets.publish(wid, patch); },
       widgetUnregister: wid => { if (widgets) widgets.unregisterDef(wid); },
-      load: async () => { const t = await files.read(storePath(id)); return t ? JSON.parse(t) : null; },
+      load: () => pluginfiles.loadStorage(files, dirOf(id), id, text => note(id, text)),
+      ...pluginfiles.fileHooks(files, () => dirOf(id)),
       save: async o => { pending = o; if (!saveTimer) saveTimer = setTimeout(flush, SAVE_DELAY_MS); },
       flush,
     };
@@ -227,7 +256,8 @@ export function startPlugins({ settings, files, publish, pipeline, invoke, emit,
     const r = registry.get(id), e = entry(id);
     if (!r || !r.ok || running.has(id)) return;
     let token;
-    try { token = await invoke('plugin_token', { id, renew: true }); } catch (err) { fail(id, 'could not start: ' + err); return; }
+    const external = getBridge(id).bridge.eff.external;                    // (the hosts whose scripts the plugin's pages may run: the policy of the pages is made from them)
+    try { token = await invoke('plugin_token', { id, dir: dirOf(id), renew: true, external }); } catch (err) { fail(id, 'could not start: ' + err); return; }
     const { bridge, hooks } = getBridge(id);
     const frame = doc.createElement('iframe');
     frame.setAttribute('sandbox', 'allow-scripts');                       // (no same-origin: the page has no origin of its own, the program cannot be reached from it)
@@ -244,6 +274,7 @@ export function startPlugins({ settings, files, publish, pipeline, invoke, emit,
   }
 
   async function stopOne(id, why = 'stopped') {
+    if (tooltips) tooltips.hub.forget(id);                                  // (what it added next to a tooltip goes with it)
     const run = running.get(id);
     if (!run) return;
     running.delete(id); dog.forget(id);
@@ -303,7 +334,7 @@ export function startPlugins({ settings, files, publish, pipeline, invoke, emit,
     const { from, owner, name } = ev.payload || {};
     const reply = token => emit('plugin-page-reply', { from, token });
     if (!windowAllowed(owner, name)) return reply('');
-    try { reply(await invoke('plugin_token', { id: owner })); } catch { reply(''); }
+    try { reply(await invoke('plugin_token', { id: owner, dir: dirOf(owner) })); } catch { reply(''); }
   });
   listen('plugin-ui', async ev => {
     const { id, from, seq, method, args, name } = ev.payload || {};
@@ -323,6 +354,7 @@ export function startPlugins({ settings, files, publish, pipeline, invoke, emit,
     try {
       if (cmd === 'rescan') { await scan(); return reply({}); }
       const seen = () => { const r = registry.get(id); return r && r.ok ? { asked: permsKey(r.manifest) } : {}; };       // (the user has dealt with it by hand: it need not be asked again)
+      if (cmd === 'seen') { if (registry.get(id) && registry.get(id).ok) patchEntry(id, seen()); return reply({}); }          // (the user opened its details: it is not new any more; nothing else changes)
       if (cmd === 'enable' || cmd === 'disable') { patchEntry(id, { enabled: cmd === 'enable', ...seen() }); return reply({}); }
       if (cmd === 'grant') { patchEntry(id, { granted: ev.payload.granted || {}, ...seen() }); return reply({}); }
       if (cmd === 'option') {
@@ -358,12 +390,11 @@ export function startPlugins({ settings, files, publish, pipeline, invoke, emit,
         const rest = { ...entries() }; delete rest[id];
         bridges.delete(id);
         settings.set({ plugins: rest, child_windows: winconf.without(settings.cfg().child_windows || [], (settings.cfg().child_windows || []).filter(c => c.owner === id).map(c => c.id)) });
-        await files.remove(storePath(id)).catch(() => {});
+        await files.remove(oldStorePath(id)).catch(() => {});
         await invoke('web_forget', { key: id }).catch(() => {});                 // (the login its web window kept)
         publishState();
         return reply({});
       }
-      if (cmd === 'hash') return reply(await invoke('plugin_hash', { id }));
       if (cmd === 'logs') return reply({ lines: logs.get(id) || [] });
     } catch (err) { reply({ error: String((err && err.message) || err) }); }
   });
@@ -398,7 +429,21 @@ export function startPlugins({ settings, files, publish, pipeline, invoke, emit,
     if (!run || !run.bridge.widgetIds.has(a.id) || (a.type !== 'click' && a.type !== 'menu')) return;
     sendTo(run.frame, { cmr: 1, event: 'widget', value: { id: a.id.slice(owner.length + 1), type: a.type, ...(a.type === 'menu' ? { item: String(a.item || '').slice(0, 24) } : { button: 'left' }) } });
   };
-  const api = { watch: true, dog, windowAllowed, scan, list: () => allIds().map(summary), registry, running, logs, stop: stopOne, post };
+  // an action that the user asked for in the game (/cm request <alias> <action> [value], see core/actions.js): only a plugin that is on, declared the action and was allowed "actions" is told
+  // -> { ok: true, name } | { error: 'no_plugin' | 'ambiguous' | 'off' | 'not_allowed' | 'no_action', name? }
+  const runAction = (target, action, value) => {
+    const list = [...registry.values()].filter(r => r.ok && r.manifest && r.manifest.alias).map(r => {
+      const run = running.get(r.id);
+      return { id: r.id, name: r.manifest.name, alias: r.manifest.alias, actions: r.manifest.actions.map(a => a.id), enabled: !!entry(r.id).enabled, running: !!run, allowed: !!(run && run.bridge.eff.actions) };
+    });
+    const hit = routePlugin(list, target, action);
+    if (hit.error) return hit;
+    const run = running.get(hit.id);
+    sendTo(run.frame, { cmr: 1, event: 'action', value: { action, value: String(value || '').slice(0, 200) } });
+    note(hit.id, `action: ${action}${value ? ' ' + String(value).slice(0, 60) : ''}`);
+    return { ok: true, name: hit.name };
+  };
+  const api = { watch: true, dog, windowAllowed, runAction, scan, list: () => allIds().map(summary), registry, running, logs, stop: stopOne, post };
   scan();
   return api;
 }

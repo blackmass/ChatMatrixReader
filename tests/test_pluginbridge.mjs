@@ -5,9 +5,9 @@ import { check, eq } from './helpers.mjs';
 
 const ID = 'bridge-test-plugin-0123456789';
 const manifest = parseManifest(JSON.stringify({ id: ID, name: 'T', version: '1.0.0', api: 1,
-  permissions: { net: ['example.com'], netAny: true, 'chat.inject': true, 'chat.read': false, capture: false, storage: true, widgets: true, windows: true, openUrl: true, web: 'domain' }, reasons: { net: 'a', 'chat.inject': 'b', storage: 'c', widgets: 'd', windows: 'e', openUrl: 'g' }, windows: [{ id: 'main', page: 'w.html' }],
+  permissions: { net: ['example.com'], netAny: true, 'chat.inject': true, 'chat.read': false, capture: false, storage: true, files: false, widgets: true, windows: true, openUrl: true, web: 'domain' }, reasons: { net: 'a', 'chat.inject': 'b', storage: 'c', widgets: 'd', windows: 'e', openUrl: 'g' }, windows: [{ id: 'main', page: 'w.html' }],
   options: [{ key: 'url', type: 'text', default: 'u' }, { key: 'n', type: 'number', default: 3 }] }), ID).manifest;
-const all = { net: ['example.com'], netAny: true, 'chat.inject': true, 'chat.read': false, capture: false, storage: true, widgets: true, windows: true, openUrl: true, web: 'domain' };
+const all = { net: ['example.com'], netAny: true, 'chat.inject': true, 'chat.read': false, capture: false, storage: true, files: false, widgets: true, windows: true, openUrl: true, web: 'domain' };
 let clock = 0;
 const make = (granted = all, extra = {}) => {
   const log = { injected: [], fetched: [], saved: [], logs: [] };
@@ -26,8 +26,9 @@ const code = async p => { try { await p; return 'ok'; } catch (e) { return e ins
   const { b } = make({});
   eq(await code(b.call('chat.inject', { text: 'x' })), 'denied', 'bridge: chat.inject is denied without the permission');
   eq(await code(b.call('storage.get', { key: 'a' })), 'denied', 'bridge: storage is denied');
+  eq(await code(b.call('session.get', { key: 'a' })), 'denied', 'session: denied without the permission storage');
   eq(await code(b.call('net.fetch', { url: 'https://example.com/' })), 'denied', 'bridge: net.fetch is denied');
-  eq((await b.call('meta')).allowed, { net: [], netAny: false, 'chat.inject': false, 'chat.read': false, capture: false, storage: false, widgets: false, windows: false, openUrl: false, web: "" }, 'bridge: meta tells what is allowed');
+  eq((await b.call('meta')).allowed, { external: [], net: [], netAny: false, 'chat.inject': false, 'chat.read': false, gamedata: false, actions: false, tooltip: false, capture: false, storage: false, files: false, widgets: false, windows: false, openUrl: false, web: "" }, 'bridge: meta tells what is allowed');
   eq(await code(b.call('nothing')), 'args', 'bridge: an unknown call');
 }
 { // chat.inject: the plugin may call as often as it likes; the lines go out one by one, spaced (a queue), and what does not fit is dropped and told
@@ -67,6 +68,25 @@ const code = async p => { try { await p; return 'ok'; } catch (e) { return e ins
   eq(await code(b.call('storage.set', { key: 'big', value: 'x'.repeat(LIMITS.storageBytes) })), 'limit', 'bridge: the storage has a size limit');
   const v = await b.call('storage.get', { key: 'a' }); v.x.push(3);
   eq(await b.call('storage.get', { key: 'a' }), { x: [1, 2] }, 'bridge: what is read is a copy');
+  // the session memory: shared by the pages (one bridge), never saved, limited
+  const saves = log.saved.length;
+  eq([await b.call('session.get', { key: 'auction' }), await b.call('session.keys')], [null, []], 'session: empty at first');
+  await b.call('session.set', { key: 'auction', value: ['aaa', 'bb'] });
+  await b.call('session.set', { key: 'v', value: 3 });
+  eq([await b.call('session.get', { key: 'auction' }), await b.call('session.get', { key: 'v' }), (await b.call('session.keys')).sort()], [['aaa', 'bb'], 3, ['auction', 'v']], 'session: a value comes back as it was put');
+  eq(log.saved.length, saves, 'session: nothing is written to the disk');
+  await b.call('session.set', { key: 'auction', value: ['new'] });
+  eq(await b.call('session.get', { key: 'auction' }), ['new'], 'session: a new value replaces the old one');
+  await b.call('session.remove', { key: 'v' }); eq(await b.call('session.get', { key: 'v' }), null, 'session: remove');
+  eq(await code(b.call('session.set', { key: 'bad key', value: 1 })), 'args', 'session: a bad key');
+  eq(await code(b.call('session.set', { key: 'f', value: () => 1 })), 'args', 'session: a value JSON cannot hold');
+  eq(await code(b.call('session.set', { key: 'big', value: 'x'.repeat(LIMITS.sessionBytes + 1) })), 'limit', 'session: a size limit');
+  await b.call('session.set', { key: 'big', value: 'x'.repeat(LIMITS.sessionBytes - 10) });
+  eq(await code(b.call('session.set', { key: 'more', value: 'y'.repeat(50) })), 'limit', 'session: the limit is for all the keys together');
+  await b.call('session.set', { key: 'big', value: 'x'.repeat(100) }); await b.call('session.set', { key: 'more', value: 'y'.repeat(50) });
+  eq(await b.call('session.get', { key: 'more' }), 'y'.repeat(50), 'session: a smaller value gives the room back');
+  for (let i = 0; i < LIMITS.sessionKeys; i++) await code(b.call('session.set', { key: 'k' + i, value: 1 }));
+  eq(await code(b.call('session.set', { key: 'one-too-many', value: 1 })), 'limit', 'session: a limit for the keys');
 }
 { // storage: the number of keys
   const { b } = make(all, { stored: Object.fromEntries(Array.from({ length: LIMITS.storageKeys }, (_, i) => ['k' + i, 1])) });
@@ -77,6 +97,9 @@ const code = async p => { try { await p; return 'ok'; } catch (e) { return e ins
   clock = 0; const { b, log } = make();
   const r = await b.call('net.fetch', { url: 'https://example.com/list?page=1', headers: { 'X-A': 1 } });
   eq([r.status, log.fetched[0][0].method, log.fetched[0][0].headers, log.fetched[0][1]], [200, 'GET', [['X-A', '1']], ['example.com']], 'bridge: a request to an allowed host is made, with the hosts for the redirect check');
+  { const m = log.fetched.length;      // the size of the answer: 2 MB by default, more only when the plugin asks (at most fetchAnswerMax)
+    await b.call('net.fetch', { url: 'https://example.com/a1' }); await b.call('net.fetch', { url: 'https://example.com/a2', maxBytes: 20_000_000 }); await b.call('net.fetch', { url: 'https://example.com/a3', maxBytes: 999_000_000 }); await b.call('net.fetch', { url: 'https://example.com/a4', maxBytes: -5 });
+    eq(log.fetched.slice(m).map(f => f[0].max), [LIMITS.fetchAnswer, 20_000_000, LIMITS.fetchAnswerMax, LIMITS.fetchAnswer], 'bridge: net.fetch maxBytes (default, asked, cut at the highest, a bad number)'); }
   eq(await code(b.call('net.fetch', { url: 'https://evil.org/' })), 'denied', 'bridge: another host is denied');
   eq(await code(b.call('net.fetch', { url: 'http://example.com/' })), 'denied', 'bridge: http is denied');
   eq(await code(b.call('net.fetch', { url: 'https://example.com/', method: 'DELETE' })), 'args', 'bridge: only GET POST HEAD');
@@ -92,7 +115,7 @@ const code = async p => { try { await p; return 'ok'; } catch (e) { return e ins
   eq(await code(b.call('net.fetch', { url: 'https://example.com/more' })), 'limit', 'bridge: when too many wait for one host, the next is refused');
 }
 { // net.fetch: a host the manifest does not name is not used even if the user's list has it
-  const { b } = make({ net: ['evil.org', 'example.com'], 'chat.inject': true, 'chat.read': false, capture: false, storage: true, widgets: true, windows: true });
+  const { b } = make({ net: ['evil.org', 'example.com'], 'chat.inject': true, 'chat.read': false, capture: false, storage: true, files: false, widgets: true, windows: true });
   eq(await code(b.call('net.fetch', { url: 'https://evil.org/' })), 'denied', 'bridge: allowed by the user but not asked for: denied');
 }
 { // a failing request, options, log
@@ -233,4 +256,48 @@ const code = async p => { try { await p; return 'ok'; } catch (e) { return e ins
   eq(await b.call('chat.recent', { count: 5 }), [{ channel: 'G', sender: 'a', text: 'hello' }], 'bridge: the last readable lines');
   eq(await code(mk({ capture: true }).call('chat.recent', {})), 'denied', 'bridge: the lines need chat.read, a picture permission does not give them');
   eq(await code(mk({ 'chat.read': true }).call('capture.info', {})), 'denied', 'bridge: and the lines do not give a picture');
+}
+
+{ // rates: a plugin that asks an API many times may ask for a shorter gap (the manifest's "rates", at most 10 a second); without it the gap is one second
+  const m2 = parseManifest(JSON.stringify({ id: ID, name: 'T', version: '1.0.0', api: 1, permissions: { net: ['example.com', 'other.org'] }, reasons: { net: 'x' }, rates: { 'example.com': 10 } }), ID).manifest;
+  clock = 0; const log = [];
+  const b2 = new PluginBridge({ manifest: m2, granted: { net: ['example.com', 'other.org'] }, hooks: { fetch: async r => { log.push(r.url); return { status: 200, body: '', url: r.url, type: '' }; }, log: () => {}, load: async () => null, save: async () => {}, sleep: async ms => { clock += ms; } }, now: () => clock });
+  const t0 = clock;
+  for (const u of ['a', 'b', 'c']) await b2.call('net.fetch', { url: 'https://example.com/' + u });
+  eq([log.length, clock - t0], [3, 200], 'rates: ten a second = 100 ms between the requests');
+  const t1 = clock;
+  for (const u of ['a', 'b']) await b2.call('net.fetch', { url: 'https://other.org/' + u });
+  eq(clock - t1, LIMITS.fetchGapMs, 'rates: a host with no rate keeps the gap of one second');
+  eq([b2.gapOf('example.com'), b2.gapOf('other.org'), b2.gapOf('x.com')], [100, 1000, 1000], 'rates: the gap of a host');
+}
+
+{ // permission files: the files of the plugin's own folder (the checks; the paths are made in core/pluginfiles.js)
+  const { filePath } = await import('../app/core/pluginbridge.js');
+  const mf = parseManifest(JSON.stringify({ id: ID, name: 'T', version: '1.0.0', api: 1, permissions: { files: true }, reasons: { files: 'x' } }), ID).manifest;
+  const disk = new Map(), calls = [];
+  const mk = (granted = { files: true }, hooks = {}) => new PluginBridge({ manifest: mf, granted, now: () => clock, hooks: { log() {}, load: async () => null, save: async () => {},
+    filesRead: async p => (disk.has(p) ? disk.get(p) : null), filesWrite: async (p, t) => { calls.push(['w', p]); disk.set(p, t); }, filesList: async p => [...new Set([...disk.keys()].filter(k => !p || k.startsWith(p + '/')).map(k => { const r = p ? k.slice(p.length + 1) : k, i = r.indexOf('/'); return i < 0 ? r : r.slice(0, i + 1); }))].sort(),
+    filesRemove: async p => { calls.push(['r', p]); disk.delete(p); }, filesWalk: async () => [...disk].map(([k, v]) => [k, v.length]), ...hooks } });
+  eq(await code(mk({}).call('files.read', { path: 'a.txt' })), 'denied', 'files: denied without the permission');
+  clock = 0; const b = mk();
+  eq(await b.call('files.read', { path: 'a.txt' }), null, 'files: a file that is not there is null');
+  await b.call('files.write', { path: 'user/a.json', text: '{"x":1}' });
+  eq([await b.call('files.read', { path: 'user/a.json' }), await b.call('files.list', { path: '' }), await b.call('files.list', {}), await b.call('files.list', { path: 'user' })], ['{"x":1}', ['user/'], ['user/'], ['a.json']], 'files: written, read, listed');
+  await b.call('files.remove', { path: 'user/a.json' }); eq(await b.call('files.read', { path: 'user/a.json' }), null, 'files: removed');
+  for (const bad of ['../x', 'a/../x', '/abs', 'C:/x', 'a\\b', 'a//b', './x', 'a/./b', 'x.', 'a /b', '', 'a|b', 'a'.repeat(201), 5, null]) eq(await code(b.call('files.write', { path: bad, text: 'x' })), 'args', 'files: the path is refused: ' + JSON.stringify(bad));
+  eq(filePath('a/b.txt'), 'a/b.txt', 'files: a good path');
+  eq([await code(b.call('files.write', { path: 'plugin.json', text: '{}' })), await code(b.call('files.write', { path: 'Plugin.JSON', text: '{}' })), await code(b.call('files.remove', { path: 'plugin.json' }))], ['denied', 'denied', 'denied'], 'files: plugin.json is not for the plugin');
+  eq(await code(b.call('files.write', { path: 'a', text: 5 })), 'args', 'files: the text must be a text');
+  eq(await code(b.call('files.read', 'x')), 'args', 'files: the arguments must be an object');
+  eq(await code(b.call('files.write', { path: 'big', text: 'x'.repeat(LIMITS.fileBytes + 1) })), 'limit', 'files: one file is limited');
+  eq((await b.call('files.write', { path: '한글', text: '가'.repeat(5000) }), disk.get('한글').length), 5000, 'files: a long text of other letters is fine under the limit');
+  { // the folder is limited: the size is counted in bytes (a Korean letter is three) and a file that is written again counts once
+    const d2 = new Map([['old/big', 'x'.repeat(10)]]);
+    const small = mk({ files: true }, { filesWalk: async () => [['old/big', LIMITS.filesTotal - 100]], filesWrite: async (p, t) => d2.set(p, t) });
+    await small.call('files.write', { path: 'a', text: 'x'.repeat(60) }); eq(await code(small.call('files.write', { path: 'b', text: 'x'.repeat(60) })), 'limit', 'files: the whole folder is limited');
+    await small.call('files.write', { path: 'a', text: 'y'.repeat(90) }); check(true, 'files: a file that is written again counts once');
+    await small.call('files.remove', { path: 'old/big' }); await small.call('files.write', { path: 'b', text: 'z'.repeat(60) }); check(true, 'files: a removed file frees its room');
+  }
+  clock = 100; const fast = mk(); let limited = false; for (let i = 0; i < LIMITS.filesPerSec + 5; i++) if (await code(fast.call('files.read', { path: 'a' })) === 'limit') limited = true;
+  check(limited, 'files: calls a second are limited');
 }
