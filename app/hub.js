@@ -29,6 +29,7 @@ import { startTray } from './tray_host.js';
 import { startVoice } from './voice_host.js';
 import { startWidgets } from './widgets/hub.js';
 import { startPlugins } from './plugin_host.js';
+import { startActions } from './action_host.js';
 import { startBrowsers } from './browser_host.js';
 import { makeInstaller, makeBackend, makeBencher } from './voice_install.js';
 import { ExitWatch } from './core/exitwatch.js';
@@ -66,12 +67,12 @@ function publish(events) {
 }
 const hubLog = (text, bad) => window.cmrLog?.(text, bad);
 
-let pipeline, windows, tips, ingame;
+let pipeline, windows, tips, ingame, actions;
 const service = new TranslationService({
   translator, glossary, getCfg: () => settings.cfg(),
   onResult: (id, result, err) => { if (!(tips && tips.take(id, result, err))) publish(pipeline.onTranslation(id, result, err)); },       // (a token of the tooltip translation is told to it, not to the chat)
 });
-pipeline = new Pipeline({ getCfg: () => settings.cfg(), translations: service, commands: { IN: line => ingame && ingame.onLine(line) }, getWindows: () => settings.cfg().child_windows.filter(c => windows && windows.isOpen(c.id)) });
+pipeline = new Pipeline({ getCfg: () => settings.cfg(), translations: service, commands: { IN: line => ingame && ingame.onLine(line), AC: line => actions && actions.onLine(line) }, getWindows: () => settings.cfg().child_windows.filter(c => windows && windows.isOpen(c.id)) });
 
 listen('feed-hello', ev => emit('feed-replay', { label: ev.payload.label, events: history }));
 listen('rpc-translate', async ev => {                           // other windows (the send box) ask for a translation
@@ -160,7 +161,8 @@ setInterval(() => {
   $('matrix').textContent = '매트릭스: ' + (!capture.reading ? '읽지 않음 (옵션에서 끔)' : w.pos ? `연결됨 @ ${w.pos[0]},${w.pos[1]} (${w.mode}${w.mode === 'v3' && w.v3Wait ? ', 새 대화 대기 중' : ''}) | 순번 ${w.lastSeq ?? '-'}` : '찾는 중...')
     + ' | 게임 창: ' + (capture.game.found ? (capture.game.rect ? `${capture.game.rect[2]}x${capture.game.rect[3]}` : '최소화됨') : '없음');
 }, 500);
-const send = startSend({ settings, translator, capture, system: text => note(text) });
+const send = startSend({ settings, translator, capture, system: text => note(text),
+  sentLine: text => publish(pipeline.onLine({ channel: '!SND', id: 0, sender: '', text, cls: '', base: -1 })) });          // (the sent text as a line of the pipeline: shown, and translated back under it)
 ingame = send.ingame;                                                                                        // (the command "@IN" of the addon goes here, see the pipeline)
 const upkeep = startUpkeep({ settings, translator, glossary, system: text => note(text) });
 const { invoke: tauriInvoke } = window.__TAURI__.core, { listen: tauriListen, emit: tauriEmit } = window.__TAURI__.event;
@@ -214,7 +216,7 @@ every('HUB_TICK_MS', () => {
 });
 report('hub', emit);
 
-const plugins = startPlugins({ settings, files, publish, pipeline, invoke: tauriInvoke, emit: tauriEmit, listen: tauriListen, widgets, windows, capture });        // (the plugins folder: docs/PLUGINS.md)
+const plugins = startPlugins({ settings, files, publish, pipeline, invoke: tauriInvoke, emit: tauriEmit, listen: tauriListen, widgets, windows, capture, tips });        // (the plugins folder: docs/PLUGINS.md)
 
 // the areas of the detailed log that are on (Options > 기록 > 상세 기록): the exe is told at the start and at every change
 {
@@ -239,4 +241,5 @@ const browsers = startBrowsers({ settings, invoke: tauriInvoke, emit: tauriEmit,
 windows.setPluginCheck((owner, name) => plugins.windowAllowed(owner, name));       // (a window of a plugin opens only while its plugin runs and may have it)
 
 
+actions = startActions({ settings, windows, voice, plugins, system: text => note(text) });                   // (what the user asks for in the game: /cm request <alias> <action>, docs/HANDOFF.md 4-0by)
 window.cmrHub = { fakeLine, note, windows, translator, service, pipeline, capture, send, upkeep, voice, plugins, widgets, browsers };

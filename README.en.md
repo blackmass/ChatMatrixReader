@@ -11,7 +11,7 @@ The WoW addon **ChatMatrix** draws the chat as a small block of colored cells (t
 
 # Design principles
 - **Light**: small download. No heavy frameworks, and no AI model bundled.
-- **Exact**: by default there is no OCR and no AI vision. The addon takes the chat data directly from the game and passes it on as it is, so the text is 100% accurate. Reading the screen (OCR) is only an optional helper for what the addon cannot read (chat censored during boss fights) and for areas you pick yourself.
+- **Exact**: by default there is no OCR and no AI vision. The addon takes the chat data directly from the game and passes it on as it is, so the text is 100% accurate. Reading the screen (OCR) is only an optional helper for what the addon cannot read (chat censored during boss fights, protected messages) and for areas you pick yourself.
 - **Minimal**: no needless design or interface. The goal is that you only see the translated text.
 - **Learning**: I will never try to erase English and replace it. Showing the original next to the translation is the default.
 - **Reliable**: it is an exe, so here is what I did to make it trustworthy.
@@ -33,7 +33,7 @@ The WoW addon **ChatMatrix** draws the chat as a small block of colored cells (t
 - String rules (regex): drop a message from translation, or hide it from the window, when it contains certain text (e.g. exclude anything with Korean characters).
 - **Send**: press `Shift+Enter` in game, type in your language, and the English translation goes to the clipboard (optional auto-paste; the final Enter is yours). With the addon option turned on, `Shift+Enter` in the WoW chat box itself translates too (off by default).
 - **Reading the game window** (Windows and Mac, Options → General → Reading): instead of reading the screen, only the WoW window is read, so the matrix is still read when the task bar or another window covers it. Windows 10 shows a yellow frame on the game window and cannot turn it off (Windows 11 does). So the default is "Screen", and WoW must be in windowed or windowed fullscreen mode. On Mac it works on macOS 14 or later.
-- **Reading text on the screen (OCR, optional)**: chat that the addon cannot read during boss fights is read from the chat window on screen and translated, marked `[OCR]`. With **Manual capture** in the translation window menu (or a hotkey you choose) you can also drag over any text you see, such as a tooltip or a group listing (the game does not have to be running). The reader is chosen among an AI server, Windows OCR and macOS Vision (Options → OCR). There is also an option that hides the translation windows from screen capture tools such as Win+Shift+S.
+- **Reading text on the screen (OCR, optional, off by default)**: chat that the addon cannot read - censored chat during boss fights, and protected messages such as the guild chat of the Discord link - is read from the chat window on screen and translated, marked `[OCR]` (see "Using the screen text reading (OCR)" below for how to turn it on). With **Manual capture** in the translation window menu (or a hotkey you choose) you can also drag over any text you see, such as a tooltip or a group listing (the game does not have to be running). The reader is chosen among an AI server, Windows OCR and macOS Vision (Options → OCR). There is also an option that hides the translation windows from screen capture tools such as Win+Shift+S.
 - Multilingual: it works on text, not images, so every language Google detects can be translated. The interface is Korean and English; to add another language, put a text file in the `locale` folder.
 - Voice recognition (STT): turns the voice of Discord, WoW or other programs into text and translates it (Windows).
 - Options apply the moment you change them. Open them with the ⚙ on the window, the tray icon, or `Ctrl+Alt+O`.
@@ -63,6 +63,26 @@ You need both the addon and the program.
 3. **If your setup changes colors, lower the color levels.** DLSS, HDR, brightness and color filters can distort the matrix colors so that it is not recognized. In the addon settings (ESC → Options → AddOns → ChatMatrix) lower the color levels, or type `/cm levels 16` (default 256). This solves it in most cases. If not, go lower: 8, then 4.
 4. On a **Mac with a Retina display**, level 256 is not recognized at the default (x2). Lower it with `/cm levels 16`.
 5. Type `/cm` to list all commands. The chat filter is `/cm filter`, the settings page is `/cm config`.
+
+# Using the screen text reading (OCR)
+Messages that the addon cannot read appear in the translation window **only when OCR is turned on**. OCR is **off by default.** There are two kinds of messages the addon cannot read:
+- **Censored messages**: in boss fights, battlegrounds and the like, the game does not give the chat text to addons.
+- **Protected messages**: like the guild chat that comes through the Discord link of the game, whose text is a protected string that the addon cannot read. For these you must also turn on the **addon option "Protected messages: ask the reader's OCR to read them"** (or `/cm protected on`), which is off by default.
+
+OCR reads only those lines from the chat window on the screen when they come, and translates them marked `[OCR]`. At other times it reads nothing.
+
+**How to turn it on**
+1. In the program's Options → **OCR** tab, turn on **"Use OCR"**.
+2. Choose the reader ("Reader" in the same tab): Windows OCR (default on Windows), macOS Vision (default on Mac), or an AI server. The default is enough at first.
+3. To read protected messages too, turn on **"Protected messages: ask the reader's OCR to read them"** in the addon options (ESC → Options → AddOns → ChatMatrix).
+
+**Things to know**
+- **Only the default chat window (window 1) is read.** So in the addon settings make it **follow the default chat tab** (`/cm filter follow`, and choose the tab with `/cm follow <tab number>`; or capture all chat). A message from another tab only, or one that is not collected, cannot be read by OCR either.
+- The chat window must be **visible on the screen.** While a mouse tooltip or another window covers it, nothing is read, and when it is cleared only the lines that came meanwhile are read. With reading of the game window (Options → General → Reading) it is read even with another window on top.
+- Bigger letters are read better. **Make the font size of WoW's default chat window large.** A darker chat background (lower transparency) also helps.
+- **If it does not read well**, turn on **"Enlarge the picture to read 2 times"** in the OCR tab (Windows OCR, macOS Vision). It can help with small or blurry letters, but reading takes a little longer and it is sometimes worse, so leave it off when it reads well. If that is not enough, switch the reader to an AI server.
+- A line appears as late as its reading takes. When a censored stretch begins and ends, the translation window shows one notice line each (reading protected messages shows no notice).
+- With **Manual capture** in the OCR tab (the right-click menu of a translation window, or a hotkey) you can also pick any text you see on the screen, such as a tooltip or a group listing, and read it.
 
 # Translation methods
 Choose in the Translation tab of the options.
@@ -99,7 +119,7 @@ Turns voice chat (Discord and the like) into text with Whisper and shows it in t
 - **Coming from 1.x (the Python version)**: the cleanest way is to unzip into a new folder and copy only `config.json`, the `fonts` folder (and `Glossary.txt`) from the old folder. The settings are carried over (the original stays as `config.1x.json`). Overwriting the old folder also works: on the first start the program recognizes the files of the old version and asks to move them into the `old_version_backup` folder (they are moved, never deleted). If you do not move them, the program does not start.
 
 # Notes
-- Limit: since the Midnight expansion, WoW restricts addons more strongly, so some messages (guild management, battlegrounds, boss fights) cannot be collected by the addon. Boss-fight chat can be covered by the screen text reading (OCR) above, and there is a safety net, so everything else is collected (check "Other" in the addon options, and it depends on your own chat filter settings). It is not a big problem on NA servers. The recent official API patch notes suggest it may get better.
+- Limit: since the Midnight expansion, WoW restricts addons more strongly, so some messages (guild management, battlegrounds, boss fights) cannot be collected by the addon. These censored messages, and messages whose text is protected, are read from the screen and translated **when you turn on OCR** (off by default; see "Using the screen text reading (OCR)" above). There is a safety net, so everything else is collected (check "Other" in the addon options, and it depends on your own chat filter settings). It is not a big problem on NA servers. The recent official API patch notes suggest it may get better.
 - WoW Retail (live) and the Forever servers are tested because those are what I play. Classic and others are unknown; it may only need the version added to the toc.
 - Both Windows and Mac are tested. The Mac version was only tested on my MacBook, so expect more rough edges.
 - If **Smart App Control** of Windows 11 is on, it can block this program because it is not signed (there is no "run anyway"). If it does, turn it off to use the program (Windows Security → App & browser control).

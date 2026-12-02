@@ -15,7 +15,7 @@
 //   focusGame(game) -> bool (asked)            nudgeGame(game) / endNudge()    (the game is then waited for with gameIsFront)
 //   comboDown([mods, vk]) / returnDown() / modsDown() -> bool
 //   openBox(label) -> bool (shows the line, takes the focus)     closeBox()      busyBox(text)      readyBox(label)
-//   say(text, error=false)      showSent(text)      putClipboard(text) -> bool      paste() -> bool
+//   say(text, error=false)      showSent(text, cfg)      putClipboard(text) -> bool      paste() -> bool
 //   translate(cfg, raw, done)   runs outgoing.prepare and calls done(result, errorText)
 import { log } from './log.js';
 import { tr } from './i18n.js';
@@ -149,7 +149,7 @@ export class SendBox {
     if (err) { await this.io.say('⚠ ' + err, true); return; }  // problems go to the chat window; the box stays open for another try
     if (!(await this.io.putClipboard(res.text))) { await this.io.say('⚠ ' + tr('클립보드에 복사하지 못했습니다'), true); return; }
     log.info(`보내기: 클립보드에 복사 (${new TextEncoder().encode(res.text).length}바이트)`);
-    if (cfg.send_show_log ?? false) await this.io.showSent(res.text);
+    if (cfg.send_show_log ?? false) await this.io.showSent(res.text, cfg);
     if (res.note) await this.io.say(res.note);
     await this.close(true, !!cfg.send_autopaste);
   }

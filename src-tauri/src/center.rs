@@ -83,6 +83,8 @@ pub async fn center_ready(label: String) -> Result<(), String> {
 /// (macOS: shown at once as before: a page of a hidden window is slowed down there, and nothing has been seen of this problem.)
 pub fn start(app: AppHandle) {
     { let a = app.clone(); std::thread::spawn(move || focus_watch(a)); }
+    #[cfg(windows)]
+    crate::taskbar::start(app.clone(), taskbar_targets);
     { let a = app.clone(); std::thread::spawn(move || snip_watch(a)); }                          // (the screen capture tool of Windows 11: only looks at anything while the option is on)          // (the detailed log "focus": from the start of the program, before the centers are there)
     tauri::async_runtime::spawn(async move {
         let _ = tauri::async_runtime::spawn_blocking(|| std::thread::sleep(Duration::from_millis(3000))).await;
@@ -278,6 +280,19 @@ const BLUR_KEEP: Duration = Duration::from_secs(30);
 static BLUR_READY: LazyLock<Mutex<Vec<String>>> = LazyLock::new(|| Mutex::new(Vec::new()));
 pub fn blur_page_ready(label: &str) { if let Ok(mut v) = BLUR_READY.lock() { if !v.iter().any(|x| x == label) { v.push(label.to_string()); } } }
 
+/// The windows of ours that must not have a taskbar button (taskbar.rs asks for their buttons to be taken off now and then): the centers, the small windows of the send box, the address box, the picker,
+/// the blur windows, the web windows and the blur windows of Windows 11.
+#[cfg(windows)]
+fn taskbar_targets(app: &AppHandle) -> Vec<isize> {
+    let mut labels: Vec<String> = MODES.iter().map(|(l, _)| l.to_string()).collect();
+    labels.extend(["input", "address", "control", "pick"].iter().map(|s| s.to_string()));
+    if let Ok(b) = BLURS.lock() { labels.extend(b.keys().cloned()); }
+    if let Ok(w) = WEBS.lock() { labels.extend(w.keys().cloned()); }
+    let mut out: Vec<isize> = labels.iter().filter_map(|l| app.get_webview_window(l).and_then(|w| hwnd_of(&w).ok())).collect();
+    out.extend(ownblur::all_windows().into_iter().map(|(_, h)| h));
+    out
+}
+
 fn sync_blur(app: &AppHandle, center: &str, panes: &[Pane]) {
     let key = |id: &str| format!("blur_{}_{}", center, id);
     let present: std::collections::HashSet<String> = panes.iter().map(|p| key(&p.id)).collect();
@@ -383,6 +398,33 @@ fn sync_webs(app: &AppHandle, center: &str, panes: &[Pane]) {
             }
         });
     }
+}
+
+/// A text box in a page of a plugin window (a pane of this center) was clicked (`on`), or the page lost the keyboard (`!on`). A center never takes the keyboard (the game keeps it), but whoever clicks a
+/// text box wants to type into it: the center is activated at that click, the same way as a web window does it (webwin.rs "inputclick"), and goes back to taking nothing when the user leaves
+/// (the page tells it; not while the center still has the keyboard). -> `on`: true; `!on`: true when it was put back, false when the center is still the active window.
+#[tauri::command]
+pub async fn center_input(window: tauri::WebviewWindow, on: bool) -> Result<bool, String> {
+    let h = hwnd_of(&window)?;
+    let front = win::foreground() == h || (cfg!(target_os = "macos") && win::has_keyboard(h));
+    if on {
+        if !front {
+            let w2 = window.clone();
+            window.run_on_main_thread(move || {
+                if let Ok(h) = hwnd_of(&w2) {
+                    win::allow_key(h, true);
+                    win::set_noactivate_light(h, false);
+                    let ok = win::grab_focus(h);
+                    crate::debug_log("mouse", &format!("{}: a click on a text box of a plugin page: the center is activated: {}", w2.label(), if ok { "done" } else { "NOT done" }));
+                }
+            }).map_err(|e| e.to_string())?;
+        }
+        return Ok(true);
+    }
+    if front { return Ok(false); }
+    win::allow_key(h, false);
+    win::set_noactivate_light(h, true);
+    Ok(true)
 }
 
 /// The title the window of the game has (the setting "와우 창 제목"; the program name is looked at first): told by the center page.
@@ -626,6 +668,7 @@ fn run(app: AppHandle) {
                 if win::is_visible(ch) && (was != state || want.iter().any(|h| !last.contains_key(h))) {
                     let before = if crate::debug_on("order") { Some(stack_names(&app, 8)) } else { None };
                     win::place_group(&want, state, was, game);
+                    crate::taskbar::poke(&want);                                     // (the owner was changed: the taskbar of Windows 11 may give the window a button, see taskbar.rs)
                     for h in &want { last.insert(*h, state); }
                     if was != state { switched = Some((was, state)); }
                     if let Some(b) = before { order_diag(format!("placed {label} (mode {mode}): state {was} to {state}; the top of the stack before {b:?}; after {:?}", stack_names(&app, 8))); }

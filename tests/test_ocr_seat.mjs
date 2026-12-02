@@ -82,3 +82,13 @@ function world({ reading = true } = {}) {
   eq(regionOf(v2, client), regionOf(v1, client), 'the same places from both');
   check(parseState('2,1,2,3') === null && parseState('2,456,34,190,426,188,-6,40,6,12,17,14,0,1920,1080,38') === null, 'a version 2 line that is short is not a state');
 }
+
+{ // a quiet reading (a guild Discord line with a protected text: "@RT" with the flag q): its place is kept, and nothing is told of a beginning; a real censored message after it tells the beginning as always
+  const { parseRt } = await import('../app/core/ocr_state.js');
+  eq([parseRt('12'), parseRt(' 12,q '), parseRt('12,x'), parseRt('x'), parseRt(''), parseRt(undefined)], [{ t: 12, quiet: false }, { t: 12, quiet: true }, { t: 12, quiet: false }, null, null, null], 'the text of "@RT": the number and the flag q');
+  const w = world();
+  eq(w.line('@RT', '7,q').map(e => e.type), ['LineAdded'], 'a quiet line: only its place (no beginning is told)');
+  eq(w.line('@RT', '8,q').map(e => e.type), ['LineAdded'], 'and the next quiet one');
+  eq(w.line('@RT', '9').map(e => e.type), ['Notice', 'LineAdded'], 'a real censored message after them: the beginning is told');
+  const fill = w.give(w.p.fillOcr(7, 'hello from discord')); check(fill.length && fill[0].type === 'LineUpdated', 'a quiet line is filled in its place when it was read');
+  const v = world(); v.setReading(false); eq(v.line('@RT', '3,q'), [], 'no reading (the OCR is off): nothing for a quiet line either'); }

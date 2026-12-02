@@ -6,7 +6,7 @@
 //    restricted messages went up out of the window unread.
 //  - with the ledger of the messages the addon gave (an older addon): the end of the ledger is matched with the bars (ocr_ledger.js matchTail).
 // This file has no screen and no model: it takes the pictures it is given, finds the restricted messages, tells what is to be read (jobs), takes the readings and tells what may be shown.
-import { parseState } from './ocr_state.js';
+import { parseState, parseRt } from './ocr_state.js';
 import { findBars } from './ocr_bars.js';
 import { Ledger, matchTail } from './ocr_ledger.js';
 import { normalize, alike, signatureOf, same, distance } from './ocr_auto.js';
@@ -75,8 +75,9 @@ export class BarScan {
     }
     if (ch === '@RS') { this.lastRtAt = null; return null; }               // (the restriction is over: the next restricted message begins a new reading)
     if (ch === '@RT') {
-      const t = Number(String(line.text ?? '').trim());
-      if (!Number.isFinite(t) || t < 0) return null;
+      const rt = parseRt(line.text);
+      if (!rt || rt.t < 0) return null;
+      const t = rt.t;
       const last = this.rt.length ? this.rt[this.rt.length - 1].seq : -1;
       if (t <= last) { if (t < last - 50) this.newSession(); else return null; }       // (a number that is not new: the same line again; far below: the numbers started again)
       if (this.lastRtAt === null || now - this.lastRtAt > this.periodGap) this.begin(t - 1);        // (the first restricted message of a restriction is read, not the ones before)

@@ -53,3 +53,12 @@ export function regionOf(st, client) {
     scale: s,
   };
 }
+
+// The text of a line "@RT": the number t of the censored message, and after a comma the flag "q" for a QUIET one (a guild Discord line whose words are a protected text: no restriction, the reader tells nothing of a
+// beginning, see addon Diag.disc). "12" and "12,q" -> { t: 12, quiet: false | true }; anything else -> null.
+export function parseRt(text) {
+  const [a, flag = ''] = String(text ?? '').trim().split(',');
+  const t = Number(a.trim());
+  if (a.trim() === '' || !Number.isFinite(t)) return null;
+  return { t, quiet: flag.trim() === 'q' };
+}

@@ -69,6 +69,7 @@ export const DEFAULTS = {
     send_route: 'default',   // the translation method for sending: 'default' = the translation tab's | google_free | google | openai | custom
     send_lang: 'English',
     send_hotkey: 'Shift+Enter',
+    send_back_check: false,  // with send_show_log: the sent text is shown as a line of its own ("[보내기]") and translated back into the target language under it ("[재번역]"), to check what was sent
     send_show_log: false,   // show the translated text sent (the '↗' line) in the window; off: it comes back as a chat line
     send_autopaste: false,   // press Ctrl+V in the game for you (off: you press it)
     send_place: 'auto',   // where the input line opens: auto (under the window, above it when under it would be cut off) | below | above

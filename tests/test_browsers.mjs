@@ -51,3 +51,8 @@ check(b.addressFrom('wow 레이드 공략') === 'https://www.google.com/search?q
   const l = b.normalizeBrowsers([{ id: 1 }, { id: 2, click_through: true }, { id: 3, click_through: 'yes' }, { id: 4, click_through: false }]);
   check(l.find(x => x.id === 1).click_through === false && l.find(x => x.id === 2).click_through === true && l.find(x => x.id === 4).click_through === false, 'browsers: click_through is off by default and a yes is kept');
 }
+
+{ // when a window opens: 'never' (only by hand) or 'always' (when the program starts); anything else is never
+  check(b.normalizeBrowsers([{ id: 2 }, { id: 3, open_mode: 'always' }, { id: 4, open_mode: 'voice' }, { id: 5, open_mode: 5 }]).filter(x => x.id > 1).map(x => x.open_mode).join() === 'never,always,never,never', 'open_mode: always or never');
+  check(b.defaultBrowser(7).open_mode === 'never' && b.normalizeBrowsers([]).every(x => x.open_mode === 'never'), 'a new window opens only by hand');
+}

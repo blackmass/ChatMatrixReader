@@ -117,6 +117,7 @@ export class Pane {
         invoke('open_options').catch(() => {});
       },
       capture: () => emit('capture-manual', {}),
+      clear: () => { const t = this.chats.get(this.active) || this.chats.get(this.id); if (t) t.view.apply(t.feed.clear(), t.feed.model); },          // (the tab that is open now, whichever window's bar the button is on: the same as "창 비우기" of the menu)
     };
     for (const old of tools.querySelectorAll('button[data-tool]')) old.remove();
     const before = tools.querySelector('.pmin, .pmax, .pclose');                 // (the buttons of a window of the system and the close button stay at the right end)
@@ -353,7 +354,9 @@ class Chat {
       if (e.source !== frame.contentWindow) return;
       const m = e.data;
       if (!m || m.cmr !== 1) return;
-      if (m.event === 'hello') { ask('options.get', {}, -1); return; }                      // (the options the plugin asks for come as an event: seq -1)
+      if (m.event === 'hello') { ask('options.get', {}, -1); return; }
+      if (m.event === 'inputclick') { if (this.pane.center.inputClick) this.pane.center.inputClick(); return; }          // (a text box was clicked: the center takes the keyboard, see center.js)
+      if (m.event === 'inputblur') { if (this.pane.center.inputLeft) this.pane.center.inputLeft(); return; }                      // (the options the plugin asks for come as an event: seq -1)
       if (typeof m.id === 'number' && m.id >= 0 && typeof m.method === 'string') ask(m.method, m.args, m.id);
     };
     addEventListener('message', onMessage);

@@ -1,7 +1,7 @@
-//! Plugins: the parts that need no Tauri (the checks of names and paths, the secret that goes into the address of a plugin, the fingerprint of a plugin folder).
+//! Plugins: the parts that need no Tauri (the checks of names and paths, the secret that goes into the address of a plugin).
 //! Tested alone: `rustc --test --edition 2021 pluginlib.rs` (with extlib.rs next to it: `#[path]` below).
 //!
-//! A plugin lives in `plugins/<id>/` of the program folder and is shown in a sandboxed frame from the address
+//! A plugin lives in a folder of `plugins/` of the program folder (its name is its own: the id of the plugin is in its plugin.json, not in the name of the folder) and is shown in a sandboxed frame from the address
 //! `cmrplug://localhost/<token>/<file>` (Windows: `http://cmrplug.localhost/<token>/<file>`). The token is made by this program when the plugin is started (one per plugin
 //! and per run) and is told only to the page that starts the plugin: another plugin does not know it and so cannot read these files.
 use std::collections::HashMap;
@@ -9,17 +9,14 @@ use std::hash::{BuildHasher, Hasher};
 use std::path::Path;
 use std::sync::Mutex;
 
-#[cfg(not(test))]
-use crate::extlib::Sha256;
-#[cfg(test)]
-#[path = "extlib.rs"]
-mod extlib;
-#[cfg(test)]
-use extlib::Sha256;
-
-/// The id of a plugin = the name of its folder: lower case letters, digits, '-' and '_' (long and not easy to guess is what the documents ask for).
+/// The id of a plugin (in its plugin.json; the program asks for at least 20 characters): lower case letters, digits, '-' and '_'.
 pub fn valid_id(id: &str) -> bool {
     !id.is_empty() && id.len() <= 100 && id.bytes().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == b'-' || c == b'_')
+}
+
+/// The name of the folder of a plugin in `plugins/`: one name (no separator, no "..", not hidden, no drive or stream name, no control character, no space or dot at the end).
+pub fn valid_dir(dir: &str) -> bool {
+    !dir.is_empty() && dir.len() <= 200 && !dir.starts_with('.') && !dir.contains('/') && valid_rel(dir)
 }
 
 /// A path inside a plugin folder, as the address gives it: no "..", no drive or stream names, no back slash, not absolute, no empty or hidden-name tricks.
@@ -55,21 +52,87 @@ fn random_hex() -> String {
     out
 }
 
+/// An exact host name that the pages of a plugin may load code from (the same rule as `validHost` of core/plugins.js): labels of lower case letters, digits and '-', at least one dot,
+/// the last label starts with a letter; no wildcard, port, path, user name, address of a network or local name.
+pub fn valid_host(h: &str) -> bool {
+    if h.len() < 3 || h.len() > 253 || h != h.to_ascii_lowercase() {
+        return false;
+    }
+    let labels: Vec<&str> = h.split('.').collect();
+    if labels.len() < 2 {
+        return false;
+    }
+    for l in &labels {
+        let b = l.as_bytes();
+        if b.is_empty() || b.len() > 63 || b[0] == b'-' || b[b.len() - 1] == b'-' || !b.iter().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || *c == b'-') {
+            return false;
+        }
+    }
+    if !labels[labels.len() - 1].as_bytes()[0].is_ascii_lowercase() {
+        return false;                                                   // (the last label begins with a letter: 10.0.0.1 is not a name)
+    }
+    const LOCAL: [&str; 7] = [".local", ".localhost", ".internal", ".lan", ".home", ".corp", ".intranet"];
+    h != "localhost" && !LOCAL.iter().any(|e| h.ends_with(e))
+}
+
+/// The policy (CSP) of every page and file of a plugin: its own address only, and nothing from the network, except the hosts the user allowed this plugin to run code from
+/// (the permission "external"): from those the page may load scripts and pictures and make requests, but **not styles** (a style sheet of another site could change how the whole
+/// page looks), fonts or frames.
+pub fn csp(me: &str, external: &[String]) -> String {
+    let mut ext: Vec<String> = Vec::new();
+    for h in external {
+        if valid_host(h) && !ext.contains(h) && ext.len() < MAX_EXTERNAL {
+            ext.push(h.clone());
+        }
+    }
+    let more = |base: String| if ext.is_empty() { base } else { format!("{base} {}", ext.iter().map(|h| format!("https://{h}")).collect::<Vec<_>>().join(" ")) };
+    format!(
+        "default-src {me} blob: data:; script-src {}; style-src {me} 'unsafe-inline'; img-src {}; font-src {me} data:; connect-src {}; worker-src {me} blob:; frame-src 'none'; object-src 'none'; base-uri {me}; form-action 'none'",
+        more(format!("{me} 'unsafe-inline' blob:")),
+        more(format!("{me} data: blob:")),
+        more(format!("{me} blob: data:"))
+    )
+}
+
+/// How many hosts one plugin may run code from.
+pub const MAX_EXTERNAL: usize = 8;
+
 /// plugin id <-> token, for this run of the program.
 pub struct Tokens {
     by_token: Mutex<HashMap<String, String>>,
     by_id: Mutex<HashMap<String, String>>,
+    dirs: Mutex<HashMap<String, String>>,               // plugin id -> the name of its folder (the page of the plugin is served from there)
+    external: Mutex<HashMap<String, Vec<String>>>,     // plugin id -> the hosts it may run code from (given when the plugin is started; the pages' policy is made from it)
 }
 
 impl Tokens {
     pub fn new() -> Tokens {
-        Tokens { by_token: Mutex::new(HashMap::new()), by_id: Mutex::new(HashMap::new()) }
+        Tokens { by_token: Mutex::new(HashMap::new()), by_id: Mutex::new(HashMap::new()), dirs: Mutex::new(HashMap::new()), external: Mutex::new(HashMap::new()) }
+    }
+    /// The hosts a plugin may run code from (only the valid ones, at most MAX_EXTERNAL): set when the plugin is started, for as long as that run lasts.
+    pub fn set_external(&self, id: &str, hosts: &[String]) {
+        let mut list: Vec<String> = Vec::new();
+        for h in hosts {
+            if valid_host(h) && !list.contains(h) && list.len() < MAX_EXTERNAL {
+                list.push(h.clone());
+            }
+        }
+        self.external.lock().unwrap().insert(id.to_string(), list);
+    }
+    /// The hosts the plugin of this token may run code from (none for a token that is not known).
+    pub fn external_of(&self, token: &str) -> Vec<String> {
+        let Some(id) = self.id_of(token) else { return Vec::new() };
+        self.external.lock().unwrap().get(&id).cloned().unwrap_or_default()
     }
     /// The token of a plugin (made the first time). `renew`: a new one (the old address stops working): when the plugin is started again.
-    pub fn token_for(&self, id: &str, renew: bool) -> Result<String, String> {
+    pub fn token_for(&self, id: &str, dir: &str, renew: bool) -> Result<String, String> {
         if !valid_id(id) {
             return Err("bad plugin id".into());
         }
+        if !valid_dir(dir) {
+            return Err("bad plugin folder".into());
+        }
+        self.dirs.lock().unwrap().insert(id.to_string(), dir.to_string());          // (the folder it is in now: a plugin whose folder was renamed is served from the new one when it starts again)
         let mut by_id = self.by_id.lock().unwrap();
         let mut by_token = self.by_token.lock().unwrap();
         if !renew {
@@ -88,69 +151,19 @@ impl Tokens {
     pub fn id_of(&self, token: &str) -> Option<String> {
         self.by_token.lock().unwrap().get(token).cloned()
     }
+    /// The folder of the plugin of this token.
+    pub fn dir_of(&self, token: &str) -> Option<String> {
+        let id = self.id_of(token)?;
+        self.dirs.lock().unwrap().get(&id).cloned()
+    }
     /// The plugin is stopped: its address stops working.
     pub fn forget(&self, id: &str) {
         if let Some(t) = self.by_id.lock().unwrap().remove(id) {
             self.by_token.lock().unwrap().remove(&t);
         }
+        self.external.lock().unwrap().remove(id);
+        self.dirs.lock().unwrap().remove(id);
     }
-}
-
-pub struct FileInfo { pub path: String, pub size: u64, pub sha256: String }
-
-const MAX_FILES: usize = 2000;
-const MAX_DEPTH: usize = 8;
-const MAX_TOTAL: u64 = 200 * 1024 * 1024;
-
-fn sha_of(path: &Path) -> Result<String, String> {
-    use std::io::Read;
-    let mut f = std::fs::File::open(path).map_err(|e| e.to_string())?;
-    let mut sha = Sha256::new();
-    let mut buf = vec![0u8; 1 << 20];
-    loop {
-        let n = f.read(&mut buf).map_err(|e| e.to_string())?;
-        if n == 0 { break; }
-        sha.update(&buf[..n]);
-    }
-    Ok(sha.finish())
-}
-
-fn walk(root: &Path, dir: &Path, depth: usize, out: &mut Vec<FileInfo>, total: &mut u64) -> Result<(), String> {
-    if depth > MAX_DEPTH {
-        return Err("the folder is nested too deep".into());
-    }
-    let mut names: Vec<_> = std::fs::read_dir(dir).map_err(|e| e.to_string())?.filter_map(|e| e.ok()).collect();
-    names.sort_by_key(|e| e.file_name());
-    for e in names {
-        let p = e.path();
-        let meta = std::fs::symlink_metadata(&p).map_err(|e| e.to_string())?;
-        if meta.file_type().is_symlink() {
-            return Err(format!("a link is not allowed in a plugin: {}", p.display()));
-        }
-        if meta.is_dir() {
-            walk(root, &p, depth + 1, out, total)?;
-        } else if meta.is_file() {
-            if out.len() >= MAX_FILES { return Err("too many files".into()); }
-            *total += meta.len();
-            if *total > MAX_TOTAL { return Err("the plugin is too big".into()); }
-            let rel = p.strip_prefix(root).map_err(|e| e.to_string())?.to_string_lossy().replace('\\', "/");
-            out.push(FileInfo { path: rel, size: meta.len(), sha256: sha_of(&p)? });
-        }
-    }
-    Ok(())
-}
-
-/// Every file of the folder with its SHA-256, and one fingerprint of all of them (the SHA-256 of the lines "path<TAB>sha256", in the order of the paths).
-pub fn tree_hash(root: &Path) -> Result<(String, Vec<FileInfo>), String> {
-    let mut files = Vec::new();
-    let mut total = 0u64;
-    walk(root, root, 0, &mut files, &mut total)?;
-    files.sort_by(|a, b| a.path.cmp(&b.path));
-    let mut sha = Sha256::new();
-    for f in &files {
-        sha.update(format!("{}\t{}\n", f.path, f.sha256).as_bytes());
-    }
-    Ok((sha.finish(), files))
 }
 
 #[cfg(test)]
@@ -166,6 +179,46 @@ mod tests {
     }
 
     #[test]
+    fn hosts_and_policy() {
+        for ok in ["wow.zamimg.com", "nether.wowhead.com", "a.b", "x-y.example.org", "a1.co"] {
+            assert!(valid_host(ok), "{ok}");
+        }
+        for bad in ["", "localhost", "a", "*.zamimg.com", "Wow.zamimg.com", "wow.zamimg.com:443", "wow.zamimg.com/js", "https://wow.zamimg.com", "10.0.0.1", "a..b", "-a.com", "a-.com", "a.com.", "x.local", "router.lan", "user@a.com", "a b.com", "a.1com", &format!("{}.com", "a".repeat(64))] {
+            assert!(!valid_host(bad), "{bad}");
+        }
+        let me = "http://cmrplug.localhost";
+        let none = csp(me, &[]);
+        assert!(none.contains("script-src http://cmrplug.localhost 'unsafe-inline' blob:;"), "{none}");
+        assert!(!none.contains("https://"), "{none}");
+        let hosts = vec!["wow.zamimg.com".to_string(), "nether.wowhead.com".to_string(), "bad host".to_string(), "*.evil.com".to_string(), "wow.zamimg.com".to_string()];
+        let p = csp(me, &hosts);
+        assert!(p.contains("script-src http://cmrplug.localhost 'unsafe-inline' blob: https://wow.zamimg.com https://nether.wowhead.com;"), "{p}");
+        assert!(p.contains("img-src http://cmrplug.localhost data: blob: https://wow.zamimg.com https://nether.wowhead.com;"), "{p}");
+        assert!(p.contains("connect-src http://cmrplug.localhost blob: data: https://wow.zamimg.com https://nether.wowhead.com;"), "{p}");
+        assert!(p.contains("style-src http://cmrplug.localhost 'unsafe-inline';"), "styles are never opened: {p}");
+        assert!(p.contains("font-src http://cmrplug.localhost data:;") && p.contains("frame-src 'none'") && p.contains("object-src 'none'"), "{p}");
+        assert!(!p.contains("bad host") && !p.contains("evil"), "{p}");
+        let many: Vec<String> = (0..20).map(|i| format!("h{i}.example.com")).collect();
+        assert_eq!(csp(me, &many).matches("https://h").count(), MAX_EXTERNAL * 3, "at most MAX_EXTERNAL hosts, in three lists");
+    }
+
+    #[test]
+    fn external_hosts_of_a_run() {
+        let t = Tokens::new();
+        let a = t.token_for("one", "dir", false).unwrap();
+        assert!(t.external_of(&a).is_empty());
+        t.set_external("one", &["wow.zamimg.com".to_string(), "x".to_string(), "wow.zamimg.com".to_string()]);
+        assert_eq!(t.external_of(&a), vec!["wow.zamimg.com".to_string()]);
+        assert!(t.external_of("not a token").is_empty());
+        t.set_external("one", &[]);
+        assert!(t.external_of(&a).is_empty());
+        t.set_external("one", &["a.example.com".to_string()]);
+        t.forget("one");
+        let b = t.token_for("one", "dir", false).unwrap();
+        assert!(t.external_of(&b).is_empty(), "a plugin that was stopped has no hosts");
+    }
+
+    #[test]
     fn paths() {
         for ok in ["index.html", "js/main.mjs", "a-b/c_d.css"] {
             assert!(valid_rel(ok), "{ok}");
@@ -178,36 +231,38 @@ mod tests {
     #[test]
     fn tokens() {
         let t = Tokens::new();
-        let a = t.token_for("one", false).unwrap();
-        let b = t.token_for("two", false).unwrap();
+        let a = t.token_for("one", "dir", false).unwrap();
+        let b = t.token_for("two", "dir2", false).unwrap();
         assert_eq!(a.len(), 32);
         assert_ne!(a, b);
-        assert_eq!(t.token_for("one", false).unwrap(), a);
+        assert_eq!(t.token_for("one", "dir", false).unwrap(), a);
         assert_eq!(t.id_of(&a).as_deref(), Some("one"));
-        let a2 = t.token_for("one", true).unwrap();
+        let a2 = t.token_for("one", "dir", true).unwrap();
         assert_ne!(a, a2);
         assert!(t.id_of(&a).is_none());
         t.forget("one");
         assert!(t.id_of(&a2).is_none());
-        assert!(t.token_for("Bad", false).is_err());
+        assert!(t.token_for("Bad", "dir", false).is_err());
         assert_ne!(random_hex(), random_hex());
     }
 
     #[test]
-    fn hash_of_a_folder() {
-        let dir = std::env::temp_dir().join(format!("pluginlib_test_{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(dir.join("js")).unwrap();
-        std::fs::write(dir.join("plugin.json"), b"{}").unwrap();
-        std::fs::write(dir.join("js/main.mjs"), b"hello").unwrap();
-        let (all, files) = tree_hash(&dir).unwrap();
-        assert_eq!(files.iter().map(|f| f.path.as_str()).collect::<Vec<_>>(), ["js/main.mjs", "plugin.json"]);
-        assert_eq!(files[0].sha256, "2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824");   // sha256("hello")
-        assert_eq!(all.len(), 64);
-        std::fs::write(dir.join("js/main.mjs"), b"hellO").unwrap();
-        assert_ne!(tree_hash(&dir).unwrap().0, all);
-        assert!(inside(&dir, &dir.join("js/main.mjs")));
-        assert!(!inside(&dir, &dir.join("..")));
-        let _ = std::fs::remove_dir_all(&dir);
+    fn folders() {
+        for ok in ["forever-auction", "My Plugin", "플러그인", "a.b", "x_y-1"] {
+            assert!(valid_dir(ok), "{ok}");
+        }
+        for bad in ["", ".hidden", "a/b", "../x", "..", "a\\b", "c:x", "x.", "x ", "x\0y"] {
+            assert!(!valid_dir(bad), "{bad}");
+        }
+        let t = Tokens::new();
+        let a = t.token_for("some-plugin-id", "folder one", false).unwrap();
+        assert_eq!(t.dir_of(&a).as_deref(), Some("folder one"));
+        assert!(t.token_for("some-plugin-id", "../x", false).is_err());
+        let a2 = t.token_for("some-plugin-id", "folder two", true).unwrap();
+        assert_eq!(t.dir_of(&a2).as_deref(), Some("folder two"));
+        assert!(t.dir_of(&a).is_none());
+        t.forget("some-plugin-id");
+        assert!(t.dir_of(&a2).is_none());
+        assert!(inside(&std::env::temp_dir(), &std::env::temp_dir().join(".")));
     }
 }

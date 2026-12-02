@@ -20,6 +20,8 @@ mod wgc;
 mod blurgl;
 #[cfg(windows)]
 mod ownblur;
+#[cfg(windows)]
+mod taskbar;
 mod ext;
 mod extlib;
 mod ocr_win;
@@ -171,16 +173,16 @@ fn serve(path: &str) -> tauri::http::Response<Vec<u8>> {
 }
 
 /// The plugin address: cmrplug://localhost/<token>/<file> (Windows: http://cmrplug.localhost/<token>/<file>). The token (pluginlib.rs) stands for one plugin and is told only to the
-/// page that starts it (plugin_token below): the file is plugins/<id>/<file> of the program folder. Nothing outside plugins/<id>/ is ever given (no "..", no drive or stream
-/// names, no link that leads out), and every answer carries a policy (CSP) that lets the page load only its own files and nothing from the network.
+/// page that starts it (plugin_token below): the file is plugins/<folder>/<file> of the program folder (the folder the plugin is in: its name is its own, the id of the plugin is in its plugin.json). Nothing outside plugins/<folder>/ is ever given (no "..", no drive or stream
+/// names, no link that leads out), and every answer carries a policy (CSP) that lets the page load only its own files and nothing from the network (but the hosts of the
+/// permission "external": scripts, pictures and requests, never styles).
 fn serve_plugin(path: &str) -> tauri::http::Response<Vec<u8>> {
     // The policy names the plugin address itself (not 'self'): the pages are shown in a sandboxed frame, and WebKit (macOS) does not match 'self' there.
     let me = if cfg!(windows) { "http://cmrplug.localhost" } else { "cmrplug://localhost" };
-    let csp = format!(
-        "default-src {me} blob: data:; script-src {me} 'unsafe-inline' blob:; style-src {me} 'unsafe-inline'; img-src {me} data: blob:; font-src {me} data:; \
-         connect-src {me} blob: data:; worker-src {me} blob:; frame-src 'none'; object-src 'none'; base-uri {me}; form-action 'none'"
-    );
     let decoded = percent_decode(path);
+    let (token, rest) = decoded.split_once('/').unwrap_or((decoded.as_str(), ""));
+    // the hosts this plugin may run code from (the permission "external", given when it was started) are the only thing that widens the policy (pluginlib::csp)
+    let csp = pluginlib::csp(me, &plugin_tokens().external_of(token));
     let builder = tauri::http::Response::builder()
         .header("Cache-Control", "no-store")
         .header("Content-Security-Policy", csp)
@@ -188,9 +190,8 @@ fn serve_plugin(path: &str) -> tauri::http::Response<Vec<u8>> {
         .header("Cross-Origin-Resource-Policy", "cross-origin")
         .header("X-Content-Type-Options", "nosniff");
     let refuse = |b: tauri::http::response::Builder, code: u16| b.status(code).header("Content-Type", "text/plain; charset=utf-8").body(b"no".to_vec()).unwrap();
-    let (token, rest) = decoded.split_once('/').unwrap_or((decoded.as_str(), ""));
     let rest = if rest.is_empty() { "index.html" } else { rest };
-    let Some(id) = plugin_tokens().id_of(token) else { return refuse(builder, 403) };
+    let Some(dir) = plugin_tokens().dir_of(token) else { return refuse(builder, 403) };
     if !pluginlib::valid_rel(rest) {
         return refuse(builder, 403);
     }
@@ -202,7 +203,7 @@ fn serve_plugin(path: &str) -> tauri::http::Response<Vec<u8>> {
             Err(_) => refuse(builder, 404),
         };
     }
-    let root = base_dir().join("plugins").join(&id);
+    let root = base_dir().join("plugins").join(&dir);
     let file = root.join(rest);
     if !pluginlib::inside(&root, &file) {
         return refuse(builder, 404);
@@ -219,9 +220,15 @@ fn plugin_tokens() -> &'static pluginlib::Tokens {
 }
 
 /// The secret part of the address of a plugin (made at the first call; `renew`: a new one, the old address stops working). Only the pages of the program can ask.
+/// `external`: the hosts the plugin may run code from (scripts, pictures and requests of its pages: the permission "external", only the hosts the user allowed); given when the plugin
+/// is started (`renew`) and kept for that run; a start without it has none.
 #[tauri::command]
-fn plugin_token(id: String, renew: Option<bool>) -> Result<String, String> {
-    plugin_tokens().token_for(&id, renew.unwrap_or(false))
+fn plugin_token(id: String, dir: String, renew: Option<bool>, external: Option<Vec<String>>) -> Result<String, String> {
+    let token = plugin_tokens().token_for(&id, &dir, renew.unwrap_or(false))?;
+    if renew.unwrap_or(false) || external.is_some() {
+        plugin_tokens().set_external(&id, &external.unwrap_or_default());
+    }
+    Ok(token)
 }
 
 /// A request for a plugin (cmr.net.fetch): https only, to a host the user allowed (`hosts`: exact names), the same for every redirect; the size of what is sent and of the
@@ -250,15 +257,16 @@ async fn plugin_fetch(url: String, method: Option<String>, headers: Option<Vec<(
         let ok = u.scheme() == "https" && u.username().is_empty() && u.password().is_none() && u.port().is_none() && u.host_str().map_or(false, |h| hosts_for_redirect.iter().any(|x| x == &h.to_lowercase()));
         if attempt.previous().len() >= 5 || !ok { attempt.stop() } else { attempt.follow() }
     });
-    let client = reqwest::Client::builder().timeout(Duration::from_secs(20)).http1_only().redirect(policy).build().map_err(|e| e.to_string())?;
+    let client = reqwest::Client::builder().timeout(Duration::from_secs(30)).http1_only().redirect(policy).build().map_err(|e| e.to_string())?;
     let mut req = client.request(method, parsed);
     for (name, value) in headers.unwrap_or_default().into_iter().take(30) {
         let n = name.to_lowercase();
-        if ["host", "content-length", "connection", "transfer-encoding", "upgrade", "te", "expect", "proxy-authorization", "proxy-connection"].contains(&n.as_str()) || n.starts_with("sec-") {
+        if ["host", "content-length", "connection", "transfer-encoding", "upgrade", "te", "expect", "proxy-authorization", "proxy-connection", "accept-encoding"].contains(&n.as_str()) || n.starts_with("sec-") {
             continue;
         }
         req = req.header(name.as_str(), value.as_str());
     }
+    req = req.header("Accept-Encoding", "gzip");                        // (a long JSON answer travels in a fraction of its size; unpacked below, the limit counts the unpacked bytes)
     if let Some(body) = body {
         req = req.body(body);
     }
@@ -269,7 +277,9 @@ async fn plugin_fetch(url: String, method: Option<String>, headers: Option<Vec<(
     // a redirect that was not followed (it leads to a host the user has not allowed): the plugin is told where it goes, so that it can ask for that host
     let location = res.headers().get("location").and_then(|v| v.to_str().ok()).unwrap_or("").to_string();
     let ctype = res.headers().get("content-type").and_then(|v| v.to_str().ok()).unwrap_or("").to_string();
-    let limit = max_bytes.unwrap_or(2_000_000).min(5_000_000);
+    let modified = res.headers().get("last-modified").and_then(|v| v.to_str().ok()).unwrap_or("").to_string();       // (when the other side says the data is from: an auction house has it)
+    let gzip = res.headers().get("content-encoding").and_then(|v| v.to_str().ok()).map_or(false, |v| v.trim().eq_ignore_ascii_case("gzip"));
+    let limit = max_bytes.unwrap_or(2_000_000).min(32_000_000);
     let mut data: Vec<u8> = Vec::new();
     while let Some(chunk) = res.chunk().await.map_err(describe)? {
         if data.len() + chunk.len() > limit {
@@ -277,24 +287,20 @@ async fn plugin_fetch(url: String, method: Option<String>, headers: Option<Vec<(
         }
         data.extend_from_slice(&chunk);
     }
-    Ok(json!({ "status": status, "body": String::from_utf8_lossy(&data), "url": final_url, "type": ctype, "location": location }))
+    if gzip && !data.is_empty() {                                       // (what came is packed: the limit above was for the packed bytes; the unpacked ones have the same limit, so a small answer that unpacks to a huge one is not taken)
+        use std::io::Read;
+        let mut out: Vec<u8> = Vec::new();
+        flate2::read::GzDecoder::new(&data[..]).take(limit as u64 + 1).read_to_end(&mut out).map_err(|e| format!("the answer could not be unpacked: {e}"))?;
+        if out.len() > limit { return Err(format!("the answer is bigger than {limit} bytes")); }
+        data = out;
+    }
+    Ok(json!({ "status": status, "body": String::from_utf8_lossy(&data), "url": final_url, "type": ctype, "location": location, "modified": modified }))
 }
 
 /// The plugin is stopped: its address stops working.
 #[tauri::command]
 fn plugin_forget(id: String) {
     plugin_tokens().forget(&id);
-}
-
-/// The fingerprint of the folder of a plugin: { hash, files: [{ path, size, sha256 }] } (links are not allowed in a plugin; the sizes are limited).
-#[tauri::command(async)]
-fn plugin_hash(id: String) -> Result<Value, String> {
-    if !pluginlib::valid_id(&id) {
-        return Err("bad plugin id".into());
-    }
-    let root = base_dir().join("plugins").join(&id);
-    let (hash, files) = pluginlib::tree_hash(&root)?;
-    Ok(json!({ "hash": hash, "files": files.iter().map(|f| json!({ "path": f.path, "size": f.size, "sha256": f.sha256 })).collect::<Vec<_>>() }))
 }
 
 /// Is this the folder of a version 1.x (the Python program: app.py in the main folder, or app/app.py since 1.6)? Then only the page that
@@ -1524,7 +1530,6 @@ fn main() {
             startup_js,
             set_debug_areas,
             plugin_forget,
-            plugin_hash,
             plugin_fetch,
             plugin_open_url,
             process_stats,
@@ -1536,6 +1541,7 @@ fn main() {
             center::center_layout,
             center::center_ready,
             center::center_title,
+            center::center_input,
             center::center_zoom,
             webwin::web_open,
             webwin::web_close,

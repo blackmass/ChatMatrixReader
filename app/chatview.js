@@ -12,7 +12,9 @@ import { add as perfAdd } from './core/perf.js';
 import * as urls from './core/urls.js';
 
 // A click on a link of a line (a plugin put it there): `linkHandler.fn(id)`; on a web address in the text: `linkHandler.url(address, event)`. Both are set by the window page.
-export const linkHandler = { fn: null, url: null, urls: true };           // (urls: false = the addresses stay plain text: the option "채팅 주소를 링크로 표시")
+const EXTRA = new Map(), EXTRA_KEEP_MS = 20_000;               // name -> { html, at } (what the plugins added to the tip of that name)
+const nameOfTip = el => { const t = el && el._tip && el._tip[0]; return typeof t === 'string' && t.length > 2 ? t.slice(2) : ''; };
+export const linkHandler = { fn: null, url: null, urls: true, extra: null };          // (extra(name, done(html)): what plugins add under the tip of an item link: the window page sets it)           // (urls: false = the addresses stay plain text: the option "채팅 주소를 링크로 표시")
 export const FADE_MS = 3000;           // (defaults, the values in use are T.*; see core/timings.js) how long a line takes to fade out once its time is up (tuning.py)
 export const FADE_TICK_MS = 33;        // how often fading lines are drawn
 export const FADE_IDLE_MS = 250;       // how often the age of the lines is looked at while none is fading
@@ -76,7 +78,7 @@ export class ChatView {
     }
     this.list.addEventListener('mouseover', e => this.showTip(e));
     this.list.addEventListener('mousemove', e => this.moveTip(e));
-    this.list.addEventListener('mouseout', () => { this.tip.style.display = 'none'; this.polled = false; this.hideSunk(); });
+    this.list.addEventListener('mouseout', () => { this.tip.style.display = 'none'; this._cur = null; this.polled = false; this.hideSunk(); });
     this.sink = null;                     // where the tip is drawn when not here: a window of its own (the control center draws it on top: center.js): { usable(), show(html, x, y), hide() }
     this.polled = false;                  // the tip on the screen was put there by tipAtPoint (the pointer of a click-through window), not by the mouse events
     this.setLook({});
@@ -275,7 +277,7 @@ export class ChatView {
   // ------------------------------------------------------------------------------------------------ tooltips of item links
   // the tip in a window of its own: it is not cut off by a small window, and it stays where it first appeared (it is not moved with the mouse)
   sunk() { return this.sink && this.sink.usable() ? this.sink : null; }
-  hideSunk() { this._sunkEl = null; this.tip.style.display = 'none'; if (this.sink) this.sink.hide(); }
+  hideSunk() { this._sunkEl = null; this._cur = null; this.tip.style.display = 'none'; if (this.sink) this.sink.hide(); }
   // the window of its own could not be made: this page draws the tip after all (and the next ones, `sunk()` says no for a while)
   sinkShow(el, x, y, html) {
     Promise.resolve(this.sink.show(html, x, y)).then(ok => {
@@ -287,13 +289,37 @@ export class ChatView {
     const el = e.target.closest?.('.cv-tipped');
     if (this.sunk()) {
       if (!el || el.parentElement.style.visibility === 'hidden') { if (this._sunkEl) this.hideSunk(); return; }
-      if (el !== this._sunkEl) { this._sunkEl = el; this.sinkShow(el, e.clientX, e.clientY, theme.tipHtml(el._tip, true)); }
+      if (el !== this._sunkEl) { this._sunkEl = el; this._cur = { el, x: e.clientX, y: e.clientY }; this.sinkShow(el, e.clientX, e.clientY, this.tipBody(el)); this.askExtra(el); }
       return;
     }
     if (!el || el.parentElement.style.visibility === 'hidden') { this.tip.style.display = 'none'; return; }
-    this.tip.innerHTML = theme.tipHtml(el._tip, true);
+    const fresh = !this._cur || this._cur.el !== el;
+    this._cur = { el, x: e.clientX, y: e.clientY };
+    this.tip.innerHTML = this.tipBody(el);
     this.tip.style.display = 'block';
     this.moveTip(e);
+    if (fresh) this.askExtra(el);
+  }
+  // What plugins add under the tip of an item link (permission "tooltip", the lines come from the hub: core/tooltip.js askLink): asked by the name, kept a short while, so that a second look is at once
+  tipBody(el) {
+    const c = EXTRA.get(nameOfTip(el));
+    return theme.tipHtml(el._tip, true) + (c && c.html && Date.now() - c.at < EXTRA_KEEP_MS ? `<div style="margin-top:5px;padding-top:4px;border-top:1px solid #556">${c.html}</div>` : '');
+  }
+  askExtra(el) {
+    const name = nameOfTip(el);
+    if (!name || !linkHandler.extra) return;
+    const c = EXTRA.get(name), now = Date.now();
+    if (c && (now - c.at < EXTRA_KEEP_MS || (c.asking && now - c.asked < 10_000))) return;
+    EXTRA.set(name, { html: '', at: 0, asking: true, asked: now });
+    if (EXTRA.size > 300) EXTRA.delete(EXTRA.keys().next().value);
+    linkHandler.extra(name, html => {
+      EXTRA.set(name, { html: html || '', at: Date.now() });
+      const cur = this._cur;
+      if (!cur || cur.el !== el) return;
+      const body = this.tipBody(el);
+      if (this._sunkEl === el && this.sunk()) this.sink.show(body, cur.x, cur.y);
+      else if (this.tip.style.display === 'block') { this.tip.innerHTML = body; this.placeTip(cur.x, cur.y); }
+    });
   }
   moveTip(e) { if (!this.sunk()) this.placeTip(e.clientX, e.clientY); }
   placeTip(x, y) {
@@ -308,17 +334,19 @@ export class ChatView {
     const el = x === null || x === undefined ? null : document.elementFromPoint(x, y)?.closest?.('.cv-tipped');
     if (!el || el.parentElement.style.visibility === 'hidden') { this.hideTip(); return false; }
     if (this.sunk()) {
-      if (el !== this._tipEl || !this.polled) { this._tipEl = el; this.polled = true; this.sinkShow(el, x, y, theme.tipHtml(el._tip, true)); }
+      if (el !== this._tipEl || !this.polled) { this._tipEl = el; this.polled = true; this._cur = { el, x, y }; this.sinkShow(el, x, y, this.tipBody(el)); this.askExtra(el); }
       return true;
     }
     // The tip stays where it first appeared (the 0.1 s pointer poll would make a following tip jerky); it moves only when the pointer goes to another link.
     if (el !== this._tipEl || !this.polled) {
-      this.tip.innerHTML = theme.tipHtml(el._tip, true); this._tipEl = el;
+      this._cur = { el, x, y };
+      this.tip.innerHTML = this.tipBody(el); this._tipEl = el;
       this.tip.style.display = 'block'; this.polled = true;
       this.placeTip(x, y);
+      this.askExtra(el);
     }
     return true;
   }
   // takes a tip away that tipAtPoint put there (a tip of the mouse events goes away by itself)
-  hideTip() { if (!this.polled) return; this.polled = false; this._tipEl = null; this.tip.style.display = 'none'; this.hideSunk(); }
+  hideTip() { if (!this.polled) return; this.polled = false; this._cur = null; this._tipEl = null; this.tip.style.display = 'none'; this.hideSunk(); }
 }

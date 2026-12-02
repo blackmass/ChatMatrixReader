@@ -36,14 +36,19 @@ const ask = (cmd, id, extra = {}) => new Promise(resolve => {
 const PERMS = {
   net: () => tr('인터넷 접속'),
   'chat.inject': () => tr('채팅창에 글 넣기'),
+  tooltip: () => tr('게임 아이템 툴팁 정보 받기, 그 옆에 정보 보여 주기'),
+  actions: () => tr('게임 안 명령(/cm request, 매크로)으로 이 플러그인의 동작 부르기'),
+  gamedata: () => tr('게임이 알려 주는 아이템 정보 받기 (애드온의 요청 파일 기능)'),
   'chat.read': () => tr('채팅 줄 읽기 (읽은 줄과 "읽을 수 없는 줄" 알림)'),
   capture: () => tr('게임 화면의 일부를 그림으로 가져가기'),
   storage: () => tr('자기 저장 공간 쓰기'),
+  files: () => tr('자기 플러그인 폴더 안의 파일 읽기, 쓰기'),
   widgets: () => tr('창에 위젯 올리기'),
   windows: () => tr('플러그인 전용 창 열기'),
   netAny: () => tr('원하는 사이트에 접속 (사이트는 하나씩 허용)'),
   openUrl: () => tr('기본 브라우저로 주소 열기'),
   web: () => tr('웹 페이지를 플러그인 창으로 보기'),
+  external: () => tr('다른 사이트의 코드 실행 (스크립트, 그림, 접속)'),
 };
 const SCOPES = () => [['host', tr('허용한 사이트 안에서만 이동')], ['domain', tr('허용한 사이트의 도메인 전체 (하위 사이트 포함)')]];
 const OPEN_SCOPES = () => [['true', tr('허용한 사이트(와 웹 창이 갈 수 있는 곳)만 열기')], ['any', tr('허용한 사이트가 아닌 주소도 열기 (https)')]];
@@ -56,10 +61,16 @@ const asks = p => {
   const out = [];
   if (m.permissions.netAny) out.push({ key: 'netAny', label: PERMS.netAny(), reason: m.reasons.netAny });
   if (m.permissions.net.length) out.push({ key: 'net', label: PERMS.net(), reason: m.reasons.net, hosts: m.permissions.net });
+  if (m.permissions.external.length) out.push({ key: 'external', label: PERMS.external(), reason: m.reasons.external, hosts: m.permissions.external,
+    warn: tr('이 사이트의 스크립트가 이 플러그인 안에서 실행됩니다. 사이트가 코드를 바꾸면 바뀐 코드가 실행됩니다. 믿을 수 있는 사이트만 허용하세요.') });
   if (m.permissions['chat.inject']) out.push({ key: 'chat.inject', label: PERMS['chat.inject'](), reason: m.reasons['chat.inject'] });
   if (m.permissions['chat.read']) out.push({ key: 'chat.read', label: PERMS['chat.read'](), reason: m.reasons['chat.read'] });
+  if (m.permissions.tooltip) out.push({ key: 'tooltip', label: PERMS.tooltip(), reason: m.reasons.tooltip });
+  if (m.permissions.actions) out.push({ key: 'actions', label: PERMS.actions(), reason: m.reasons.actions });
+  if (m.permissions.gamedata) out.push({ key: 'gamedata', label: PERMS.gamedata(), reason: m.reasons.gamedata });
   if (m.permissions.capture) out.push({ key: 'capture', label: PERMS.capture(), reason: m.reasons.capture });
   if (m.permissions.storage) out.push({ key: 'storage', label: PERMS.storage(), reason: m.reasons.storage });
+  if (m.permissions.files) out.push({ key: 'files', label: PERMS.files(), reason: m.reasons.files });
   if (m.permissions.widgets) out.push({ key: 'widgets', label: PERMS.widgets(), reason: m.reasons.widgets });
   if (m.permissions.windows) out.push({ key: 'windows', label: PERMS.windows(), reason: m.reasons.windows });
   if (m.permissions.openUrl) out.push({ key: 'openUrl', label: PERMS.openUrl(), reason: m.reasons.openUrl, openScope: m.permissions.openUrl });
@@ -76,13 +87,14 @@ function permBoxes(p, start, onChange) {
   for (const a of asks(p)) {
     const block = el('div', 'pl-perm');
     const head = el('div', 'pl-perm-head');
-    if (a.key === 'net') head.append(el('b', '', a.label));
+    if (a.key === 'net' || a.key === 'external') head.append(el('b', '', a.label));
     else {
       const lab = el('label'), box = el('input'); box.type = 'checkbox'; box.checked = !!start[a.key]; box.dataset.key = a.key; box.onchange = () => onChange && onChange();
       lab.append(box, el('b', '', ' ' + a.label)); head.append(lab); boxes.push(box);
     }
     block.append(head);
     if (a.reason) block.append(el('small', 'note', a.reason));
+    if (a.warn) block.append(el('small', 'note pl-warn', a.warn));
     if (a.scope) {                                     // (web: how far the window may go; the plugin asks for 'host' or 'domain', the user may take 'domain' down to 'host')
       const sel = el('select'); sel.dataset.webScope = '1';
       for (const [v, t] of SCOPES()) if (a.scope === 'domain' || v === 'host') sel.append(Object.assign(el('option', '', t), { value: v }));
@@ -98,13 +110,13 @@ function permBoxes(p, start, onChange) {
       block.append(sel); openSel = sel;
     }
     if (a.hosts) for (const h of a.hosts) {
-      const lab = el('label', 'pl-host'), box = el('input'); box.type = 'checkbox'; box.checked = (start.net || []).includes(h); box.dataset.host = h; box.onchange = () => onChange && onChange();
+      const lab = el('label', 'pl-host'), box = el('input'); box.type = 'checkbox'; box.checked = ((a.key === 'external' ? start.external : start.net) || []).includes(h); box.dataset[a.key === 'external' ? 'extHost' : 'host'] = h; box.onchange = () => onChange && onChange();
       lab.append(box, el('code', '', ' ' + h)); block.append(lab); boxes.push(box);
     }
     root.append(block);
   }
   if (!asks(p).length) root.append(el('small', 'note', tr('이 플러그인은 특별한 권한을 요구하지 않습니다.')));
-  return { root, granted: () => ({ net: boxes.filter(b => b.dataset.host && b.checked).map(b => b.dataset.host), 'chat.inject': !!boxes.find(b => b.dataset.key === 'chat.inject' && b.checked), 'chat.read': !!boxes.find(b => b.dataset.key === 'chat.read' && b.checked), capture: !!boxes.find(b => b.dataset.key === 'capture' && b.checked), storage: !!boxes.find(b => b.dataset.key === 'storage' && b.checked), netAny: !!boxes.find(b => b.dataset.key === 'netAny' && b.checked), openUrl: boxes.find(b => b.dataset.key === 'openUrl' && b.checked) ? (openSel && openSel.value === 'any' ? 'any' : true) : false, widgets: !!boxes.find(b => b.dataset.key === 'widgets' && b.checked), windows: !!boxes.find(b => b.dataset.key === 'windows' && b.checked), web: boxes.find(b => b.dataset.key === 'web' && b.checked) && scopeSel ? scopeSel.value : '' }) };
+  return { root, granted: () => ({ net: boxes.filter(b => b.dataset.host && b.checked).map(b => b.dataset.host), external: boxes.filter(b => b.dataset.extHost && b.checked).map(b => b.dataset.extHost), 'chat.inject': !!boxes.find(b => b.dataset.key === 'chat.inject' && b.checked), 'chat.read': !!boxes.find(b => b.dataset.key === 'chat.read' && b.checked), gamedata: !!boxes.find(b => b.dataset.key === 'gamedata' && b.checked), actions: !!boxes.find(b => b.dataset.key === 'actions' && b.checked), tooltip: !!boxes.find(b => b.dataset.key === 'tooltip' && b.checked), capture: !!boxes.find(b => b.dataset.key === 'capture' && b.checked), storage: !!boxes.find(b => b.dataset.key === 'storage' && b.checked), files: !!boxes.find(b => b.dataset.key === 'files' && b.checked), netAny: !!boxes.find(b => b.dataset.key === 'netAny' && b.checked), openUrl: boxes.find(b => b.dataset.key === 'openUrl' && b.checked) ? (openSel && openSel.value === 'any' ? 'any' : true) : false, widgets: !!boxes.find(b => b.dataset.key === 'widgets' && b.checked), windows: !!boxes.find(b => b.dataset.key === 'windows' && b.checked), web: boxes.find(b => b.dataset.key === 'web' && b.checked) && scopeSel ? scopeSel.value : '' }) };
 }
 
 // ---------------------------------------------------------------- the window that asks (the user turns a plugin on)
@@ -120,7 +132,7 @@ function showApproval(p) {
   card.append(el('small', 'note', [m.author ? tr('만든 이: {a}', { a: m.author }) : '', tr('버전 {v}', { v: m.version })].filter(Boolean).join(' · ')));
   if (m.description) card.append(el('p', 'pl-desc', m.description));
   card.append(el('p', 'pl-ask', tr('이 플러그인이 요구하는 권한입니다. 허용할 것을 고르세요:')));
-  const start = { net: m.permissions.net, 'chat.inject': m.permissions['chat.inject'], 'chat.read': m.permissions['chat.read'], capture: m.permissions.capture, storage: m.permissions.storage, widgets: m.permissions.widgets, windows: m.permissions.windows, netAny: m.permissions.netAny, openUrl: m.permissions.openUrl, web: m.permissions.web };      // (everything it asks is checked at first, the user may take some away)
+  const start = { net: m.permissions.net, external: m.permissions.external, 'chat.inject': m.permissions['chat.inject'], 'chat.read': m.permissions['chat.read'], gamedata: m.permissions.gamedata, actions: m.permissions.actions, tooltip: m.permissions.tooltip, capture: m.permissions.capture, storage: m.permissions.storage, files: m.permissions.files, widgets: m.permissions.widgets, windows: m.permissions.windows, netAny: m.permissions.netAny, openUrl: m.permissions.openUrl, web: m.permissions.web };      // (everything it asks is checked at first, the user may take some away)
   const boxes = permBoxes(p, start);
   card.append(boxes.root);
   card.append(el('small', 'note pl-warn', tr('플러그인은 격리된 곳에서 실행되고 허용한 권한만 쓸 수 있습니다. 믿을 수 있는 곳에서 받은 플러그인인지 확인하세요. 권한은 나중에 이 탭에서 바꿀 수 있습니다.')));
@@ -143,9 +155,13 @@ function panel() {
   root.append(listBox, detail);
   let uiFor = '', uiOptions = '';                                  // the plugin whose options page is in `ui`, and the options it was last told
   let sel = ''; try { sel = localStorage.getItem(SEL_KEY) || ''; } catch { /* the first one */ }
-  let hashInfo = { id: '', hash: '', files: [], open: false }, logText = { id: '', text: '' };
+  let logText = { id: '', text: '' };
 
-  const choose = id => { sel = id; try { localStorage.setItem(SEL_KEY, id); } catch { /* not kept */ } hashInfo = { id: '', hash: '', files: [], open: false }; draw(); };
+  const choose = id => {
+    const p = state.find(x => x.id === id);
+    if (p && p.ok && p.review) ask('seen', id);                 // (its details were opened: seen, the "새로 발견됨" tag and the dot of the tab go; nothing is turned on or allowed)
+    sel = id; try { localStorage.setItem(SEL_KEY, id); } catch { /* not kept */ } draw();
+  };
 
   const turn = async (p, on) => {
     if (on && p.missing.length) { showApproval(p); return; }
@@ -187,7 +203,7 @@ function panel() {
       if (old) { old.stop(); uiFrames.delete(uiFor); }
       ui.textContent = ''; uiFor = want; uiOptions = '';
       if (!want) return;
-      const token = await invoke('plugin_token', { id: p.id }).catch(() => '');
+      const token = await invoke('plugin_token', { id: p.id, dir: p.dir || p.id }).catch(() => '');
       if (uiFor !== want || !token) return;
       ui.append(el('hr', 'pl-line'), el('h4', 'pl-h', tr('플러그인 설정')));
       const frame = el('iframe', 'pl-frame');
@@ -224,27 +240,7 @@ function panel() {
     title.append(el('b', '', nameOf(p)));
     if (p.manifest) title.append(el('small', 'note', [p.manifest.author, 'v' + p.manifest.version].filter(Boolean).join(' · ')));
     head.append(title);
-    // the fingerprint (the SHA-256 of all the files): on the right; a click shows the files
-    const fp = el('button', 'pl-fp', tr('지문 확인'));
-    fp.title = tr('플러그인 폴더의 모든 파일의 SHA-256입니다. 배포하는 쪽이 알려 준 값과 비교해 보세요.');
-    fp.onclick = async () => {
-      if (hashInfo.id === p.id && hashInfo.hash) { hashInfo.open = !hashInfo.open; drawDetail(); return; }
-      const r = await ask('hash', p.id);
-      hashInfo = { id: p.id, hash: r.error ? '' : r.hash, files: r.files || [], open: true, error: r.error || '' };
-      drawDetail();
-    };
-    if (hashInfo.id === p.id && hashInfo.hash) { fp.textContent = hashInfo.hash.slice(0, 16) + '…'; fp.classList.add('known'); }
-    head.append(fp);
     detail.append(head);
-    if (hashInfo.id === p.id && hashInfo.open) {
-      const box = el('div', 'pl-files');
-      if (hashInfo.error) box.append(el('small', 'err', hashInfo.error));
-      else {
-        box.append(el('code', 'pl-hash', hashInfo.hash));
-        for (const f of hashInfo.files) box.append(el('div', 'pl-file', `${f.sha256.slice(0, 12)}  ${f.path}  (${f.size} B)`));
-      }
-      detail.append(box);
-    }
     if (p.manifest && p.manifest.description) detail.append(el('p', 'pl-desc', p.manifest.description));
     for (const e of p.errors) detail.append(el('small', 'err', '✖ ' + e));
     for (const w of p.warnings) detail.append(el('small', 'note pl-warning', '⚠ ' + w));
@@ -267,7 +263,7 @@ function panel() {
 
     // permissions
     detail.append(el('h4', 'pl-h', tr('권한')));
-    const start = { net: p.granted.net || [], 'chat.inject': !!p.granted['chat.inject'], 'chat.read': !!p.granted['chat.read'], capture: !!p.granted.capture, storage: !!p.granted.storage, widgets: !!p.granted.widgets, windows: !!p.granted.windows, netAny: !!p.granted.netAny, openUrl: p.granted.openUrl === 'any' ? 'any' : !!p.granted.openUrl, web: p.granted.web || '' };
+    const start = { net: p.granted.net || [], external: p.granted.external || [], 'chat.inject': !!p.granted['chat.inject'], 'chat.read': !!p.granted['chat.read'], gamedata: !!p.granted.gamedata, actions: !!p.granted.actions, tooltip: !!p.granted.tooltip, capture: !!p.granted.capture, storage: !!p.granted.storage, files: !!p.granted.files, widgets: !!p.granted.widgets, windows: !!p.granted.windows, netAny: !!p.granted.netAny, openUrl: p.granted.openUrl === 'any' ? 'any' : !!p.granted.openUrl, web: p.granted.web || '' };
     const boxes = permBoxes(p, start, () => ask('grant', p.id, { granted: boxes.granted() }));
     detail.append(boxes.root);
     // netAny: the hosts the user allows one by one, and the ones the plugin has asked for and wait for an answer

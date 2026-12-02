@@ -12,6 +12,7 @@ tauri = { version = "2", features = ["custom-protocol", "tray-icon", "image-ico"
 tauri-plugin-global-shortcut = "2"
 tauri-plugin-clipboard-manager = "2"
 tauri-plugin-http = "2"
+flate2 = "1"                       # the unpacking of a gzip answer for a plugin (plugin_fetch asks for gzip itself: reqwest here has no gzip feature)
 serde_json = "1"
 
 # sound diagnostics / capture (Windows only; Tauri already pulls in this crate, the version is pinned so there is a single copy)

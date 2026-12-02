@@ -11,7 +11,8 @@ const parseGeom = t => { const m = /^(\d+)x(\d+)\+(-?\d+)\+(-?\d+)$/.exec(String
 export const browserLabel = id => 'web_b' + Number(id);
 export const browserKey = id => 'browser' + Number(id);                       // (the name of the folder of its cookies: a window that keeps the login)
 
-export function startBrowsers({ settings, invoke, emit, listen, note = () => {}, setTimer = setInterval, clearTimer = clearInterval }) {
+// `startDelayMs`: the windows that open when the program starts wait this long (the windows of the program are made first)
+export function startBrowsers({ settings, invoke, emit, listen, note = () => {}, setTimer = setInterval, clearTimer = clearInterval, setLater = setTimeout, startDelayMs = 3000 }) {
   const open = new Map();                       // id -> { label, title, timers, last, pending, saveAt, navAt, url, mode }
   const once = new Map();                       // id -> { mode, url }: for the next time it is opened (a window that changes between the phone and the computer by being opened again)
   const list = () => settings.cfg().browser_windows || [];
@@ -129,6 +130,16 @@ export function startBrowsers({ settings, invoke, emit, listen, note = () => {},
     const [id, o] = hit; o.url = url; clearTimeout(o.navT);
     o.navT = setTimeout(() => { const b = entry(id); if (b && b.last_url !== url) change(id, { last_url: url }); }, NAV_MS);
   });
+  // "Opens: when the program starts" (open_mode 'always'): once for every window, when the program has started (and when the setting is switched to it). A window that the user closes stays closed until the program
+  // starts again or the setting is switched off and on: `handled` has the windows that were taken care of.
+  const handled = new Set();
+  let started = false;
+  function autoOpen() {
+    const modes = new Map(list().map(b => [b.id, b.open_mode]));
+    for (const id of [...handled]) if (modes.get(id) !== 'always') handled.delete(id);
+    for (const b of list()) if (b.open_mode === 'always' && !handled.has(b.id)) { handled.add(b.id); if (!open.has(b.id)) openWindow(b.id); }
+  }
+  setLater(() => { started = true; autoOpen(); }, startDelayMs);
   // a window that was deleted in the options goes with its entry
   // (a window that is deleted in the options takes the login it kept with it: no folder is left behind)
   let had = new Set(list().map(b => b.id));
@@ -138,6 +149,7 @@ export function startBrowsers({ settings, invoke, emit, listen, note = () => {},
     const now = new Set(list().map(b => b.id));
     for (const id of had) if (!now.has(id)) invoke('web_forget', { key: browserKey(id) }).catch(() => {});
     had = now;
+    if (started) autoOpen();
   });
 
   return { isOpen: id => open.has(id), openIds: () => [...open.keys()], open: openWindow, close: closeWindow, toggle: id => (open.has(id) ? closeWindow(id) : openWindow(id)), clearData };

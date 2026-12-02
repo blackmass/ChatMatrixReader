@@ -303,10 +303,6 @@ input.colortext.follow-input { width: 150px; }
 .pl-empty { padding: 6px; }
 .pl-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 10px; }
 .pl-title { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
-.pl-fp { background: none; border: 1px solid #4a4d55; border-radius: 8px; color: var(--dim); font: 11px Consolas, "Cascadia Mono", Menlo, monospace; padding: 1px 8px; cursor: pointer; white-space: nowrap; }
-.pl-fp:hover, .pl-fp.known { color: var(--accent); border-color: var(--accent); }
-.pl-files { border: 1px solid #3a3d45; border-radius: 6px; background: #1b1d21; padding: 6px 8px; margin: 6px 0; max-height: 160px; overflow: auto; font: 11px Consolas, "Cascadia Mono", Menlo, monospace; user-select: text; }
-.pl-hash { display: block; color: var(--accent); margin-bottom: 4px; word-break: break-all; }
 .pl-desc { margin: 8px 0; line-height: 1.5; overflow-wrap: anywhere; }
 .pl-run { display: flex; align-items: center; gap: 10px; margin: 8px 0; }
 .pl-h { margin: 12px 0 4px; font-size: 13px; color: var(--accent); }
