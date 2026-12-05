@@ -13,9 +13,11 @@
 // real keys are read through the exe) and is awaited; the box never runs two ticks at once.
 //   game() -> the game window or null          gameIsFront(game) / selfIsFront() -> bool
 //   focusGame(game) -> bool (asked)            nudgeGame(game) / endNudge()    (the game is then waited for with gameIsFront)
-//   comboDown([mods, vk]) / returnDown() / modsDown() -> bool
+//   gameBox() -> true / false / null: the game's chat box is open / closed / not known (optional)
+//   openBox(label, prefix) / setPrefix(prefix): the left field of the input line ("/w Name") when a name was clicked
+//   comboDown([mods, vk], side) (side: 'both' | 'left' | 'right': which Shift / Ctrl / Alt counts) / returnDown() / modsDown() -> bool
 //   openBox(label) -> bool (shows the line, takes the focus)     closeBox()      busyBox(text)      readyBox(label)
-//   say(text, error=false)      showSent(text, cfg)      putClipboard(text) -> bool      paste() -> bool
+//   say(text, error=false)      showSent(text, cfg, sentence)      putClipboard(text) -> bool      paste() -> bool
 //   translate(cfg, raw, done)   runs outgoing.prepare and calls done(result, errorText)
 import { log } from './log.js';
 import { tr } from './i18n.js';
@@ -87,7 +89,7 @@ export class SendBox {
       const g = await this.io.game();
       if (!g || !(await this.io.gameIsFront(g))) { this.prev = true; return; }       // the key must be let go once before it can trigger
       if (this.hold && this.clashes()) { this.prev = true; return; }                 // (the game's chat box takes Shift+Enter: the key must be let go once after the hold ends)
-      const down = await this.io.comboDown(this.combo());
+      const down = await this.io.comboDown(this.combo(), cfg.send_hotkey_side);
       if (down && !this.prev) { this.prev = true; await this.open(g); }
       else if (!down) this.prev = false;
     }
@@ -95,11 +97,25 @@ export class SendBox {
 
   label(cfg = null) { return tr('→ {lang}', { lang: (cfg || this.getCfg()).send_lang || 'English' }); }
 
-  async open(game) {
+  // A name was clicked in a window (option "name_click"): the input line opens with `prefix` ("/w Name") in its left field. -> 'opened' | 'busy' | 'copy' ('copy': the box cannot be used now:
+  // the send is off, no translation method, no game window found, or it failed for good: the caller puts the prefix on the clipboard)
+  async openFor(prefix) {
     const cfg = this.getCfg();
+    if (this.failed || !(cfg.send_enabled ?? true) || (cfg.translator ?? 'none') === 'none') return 'copy';
+    const game = await this.io.game();
+    if (!game) return 'copy';
+    if (this.state === OPEN) { this.byName = true; await this.io.setPrefix(prefix); return 'opened'; }          // (already open: only the left field changes)
+    if (this.state !== IDLE) return 'busy';
+    await this.open(game, prefix);
+    return this.state === OPEN ? 'opened' : 'busy';
+  }
+
+  async open(game, prefix = '') {
+    const cfg = this.getCfg();
+    this.byName = prefix !== '';
     if ((cfg.translator ?? 'none') === 'none') { await this.io.say('⚠ ' + tr("번역 방식이 '사용 안 함'이라 보내기 번역을 쓸 수 없습니다 (옵션 → 번역)"), true); return; }
     this.game = game;
-    if (!(await this.io.openBox(this.label(cfg)))) {
+    if (!(await this.io.openBox(this.label(cfg), prefix))) {
       log.warn('보내기 입력줄: 포커스를 가져오지 못했습니다');
       await this.io.say('⚠ ' + tr('입력줄로 포커스를 가져오지 못했습니다'), true);
       await this.giveBack();                                    // (the keyboard must not stay with this program without a window to type into: every key would only beep)
@@ -149,9 +165,18 @@ export class SendBox {
     if (err) { await this.io.say('⚠ ' + err, true); return; }  // problems go to the chat window; the box stays open for another try
     if (!(await this.io.putClipboard(res.text))) { await this.io.say('⚠ ' + tr('클립보드에 복사하지 못했습니다'), true); return; }
     log.info(`보내기: 클립보드에 복사 (${new TextEncoder().encode(res.text).length}바이트)`);
-    if (cfg.send_show_log ?? false) await this.io.showSent(res.text, cfg);
+    if (cfg.send_show_log ?? false) await this.io.showSent(res.text, cfg, res.sentence);
     if (res.note) await this.io.say(res.note);
-    await this.close(true, !!cfg.send_autopaste);
+    await this.close(true, !!cfg.send_autopaste && await this.canPaste());
+  }
+
+  // Auto paste is Ctrl+V in the game, which needs the game's chat box to be open (the addon tells: io.gameBox() -> true / false / null = not told). The hotkey opens that box together with ours, so
+  // not told = as always; a click on a name (openFor) opens ours only, so there the box must be known to be open. When not: no Ctrl+V, a note.
+  async canPaste() {
+    const open = this.io.gameBox ? await this.io.gameBox() : null;
+    if (open === true || (open == null && !this.byName)) return true;
+    await this.io.say('⚠ ' + (open === false ? tr('와우 채팅창이 열려 있지 않아 자동 붙여넣기를 하지 않았습니다. 게임에서 Enter로 채팅창을 열고 Ctrl+V로 붙여 넣으세요.') : tr('와우 채팅창이 열려 있는지 확인되지 않아 자동 붙여넣기를 하지 않았습니다. 게임에서 Enter로 채팅창을 열고 Ctrl+V로 붙여 넣으세요.')), true);
+    return false;
   }
 
   async cancel() { if (this.state === OPEN || this.state === BUSY) await this.close(true); }

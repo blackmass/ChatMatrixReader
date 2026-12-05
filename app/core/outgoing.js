@@ -13,7 +13,8 @@ const LETTER = /\p{L}/u;
 
 export class OutgoingError extends Error {}
 export class Prepared {
-  constructor(text, translated, note = null) { this.text = text; this.translated = translated; this.note = note; }   // text = exactly what goes to the clipboard
+  // text = exactly what goes to the clipboard; sentence = the same without the left field ("/w Name"): what the translation check ("재번역 확인") translates back
+  constructor(text, translated, note = null, sentence = text) { this.text = text; this.translated = translated; this.note = note; this.sentence = sentence; }
 }
 
 function unquote(s) {
@@ -47,7 +48,7 @@ export async function prepare(cfg, raw, translateFn, prefix = '') {
   if (body.startsWith('/')) {
     const text = join(escapePipes(body));
     fit(text);
-    return new Prepared(text, false, tr('명령어는 번역하지 않고 그대로 복사했습니다'));
+    return new Prepared(text, false, tr('명령어는 번역하지 않고 그대로 복사했습니다'), escapePipes(body));
   }
   let out, translated;
   if (!LETTER.test(body)) { out = body; translated = false; }           // numbers / symbols only: nothing to translate
@@ -62,5 +63,5 @@ export async function prepare(cfg, raw, translateFn, prefix = '') {
   if (!out) throw new OutgoingError(tr('번역 결과가 비어 있습니다'));
   const text = join(escapePipes(out));
   fit(text);
-  return new Prepared(text, translated);
+  return new Prepared(text, translated, null, escapePipes(out));
 }

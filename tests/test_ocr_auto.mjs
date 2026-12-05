@@ -242,3 +242,16 @@ const sigs = pic => groupLines(findLines(pic.px, pic.width, pic.height)).filter(
   check(shown.length === 6 && shown[5] === 'six', 'then one new line comes in below: only that line is read: ' + JSON.stringify(shown.slice(5)));
   ocr.stop();
 }
+
+{ // the heartbeat: with state lines that tell what the addon does, the reading is on while they come
+  const { Watch, BEAT_TTL, HOLD, AFTER_END } = await import('../app/core/ocr_auto.js');
+  const w = new Watch();
+  check(!w.on(0), 'watch: off at first');
+  w.restricted(0); check(w.on(HOLD - 1) && !w.on(HOLD + 1), 'watch: an addon without state lines: HOLD seconds from the last censored line (as before)');
+  const b = new Watch();
+  b.beat(10); check(b.on(10) && b.on(10 + BEAT_TTL - 0.5) && !b.on(10 + BEAT_TTL + 0.5), 'watch: a state line: on for BEAT_TTL seconds');
+  b.beat(12); check(b.on(12 + BEAT_TTL - 0.5), 'watch: and again with the next one (every 2 seconds: it never goes off while they come)');
+  b.keep(20); b.restricted(20); check(!b.on(20 + BEAT_TTL + 5), 'watch: with the heartbeat the censored lines do not hold it on (30 seconds): it ends when the state lines stop');
+  const e = new Watch(); e.beat(0); e.ended(1); check(e.on(1 + AFTER_END - 0.1) && !e.on(1 + AFTER_END + 0.1), 'watch: the end line cuts it to AFTER_END seconds (the heartbeat does not hold it)');
+  const i = new Watch(); i.beat(0); check(i.idle(BEAT_TTL + 1) && i.pending === 0, 'watch: idle when the heartbeat stopped');
+}

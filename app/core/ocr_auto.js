@@ -118,14 +118,18 @@ export class Recent {
 export const HOLD = 30;         // seconds
 export const AFTER_END = 4;     // seconds: the end line of the addon is only a hint, one last look at the screen
 export const RESETTLE = 8;      // looks in a row that are not trusted but are all the same: it is not a passing thing but how the chat looks now (bigger window...): the picture to compare with is made again
+export const BEAT_TTL = 6;       // seconds: a state line of the addon (every 2 s while the restriction lasts) is the heartbeat; no heartbeat for this long = it is over
 export class Watch {
-  constructor() { this.until = 0; this.pending = 0; this.arrived = 0; }
+  constructor() { this.until = 0; this.beatUntil = 0; this.beatMode = false; this.pending = 0; this.arrived = 0; }
+  // A state line with a `mode` came (an addon that tells what it is doing): the watching is on for BEAT_TTL seconds more. From then on the heartbeat decides (not the 30 seconds after the last censored line):
+  // the reading starts with the restriction, goes on as long as the state lines come, and ends when they stop or the end line comes.
+  beat(now) { this.beatMode = true; this.beatUntil = now + BEAT_TTL; }
   line() { this.arrived = Math.min(60, this.arrived + 1); }                 // a chat line came (any: the ones the addon gave and the restricted ones)
   trusted() { this.arrived = 0; }                                            // the picture was trusted: the count starts again
   restricted(now) { this.until = now + HOLD; this.pending = Math.min(8, this.pending + 1); }
   keep(now) { this.until = Math.max(this.until, now + HOLD); }                // the watching goes on (a numbered line of the addon): no line is expected for the older way
-  ended(now) { this.until = Math.min(this.until, now + AFTER_END); }
-  on(now) { return now < this.until; }
+  ended(now) { this.until = Math.min(this.until, now + AFTER_END); this.beatUntil = Math.min(this.beatUntil, now + AFTER_END); }
+  on(now) { return this.beatMode ? now < this.beatUntil : now < this.until; }
   // a reading session is over: forget what the last picture was
   idle(now) { const off = !this.on(now); if (off) this.pending = 0; return off; }
 }

@@ -8,10 +8,12 @@
 // ALPN http/1.1, 0.4 s spacing, pauses after 429/403) are kept on both sides: spacing and pauses here, TLS in the Rust client.
 import { log } from './log.js';
 import { tr } from './i18n.js';
+import { sharedPool, noServerError } from './multi.js';
 import { TranslateError, TransientError, RateLimited, langCode, applyRoute, sendRoute } from './translate_rules.js';
 import { PLACEHOLDER, unmaskLinks } from './chattext.js';
 import { mode as glossaryMode } from './glossary.js';
 import { DEFAULT_PROMPT, DEFAULT_SEND_PROMPT } from './prompts.js';
+import { render as renderUserMessage } from './usermsg.js';
 
 export { DEFAULT_PROMPT, DEFAULT_SEND_PROMPT };
 export const GOOGLE_GTX_URL = 'https://translate.googleapis.com/translate_a/single';       // the key-less endpoint of the web UI
@@ -152,6 +154,9 @@ export function cleanLlmOutput(s) {
   return s.trim();
 }
 
+// the answer shape asked of the AI server when "structured output" is on (response_format of the OpenAI chat API): one text, the translation
+export const STRUCTURED_FORMAT = { type: 'json_schema', json_schema: { name: 'translation', strict: true, schema: { type: 'object', properties: { translation: { type: 'string' } }, required: ['translation'], additionalProperties: false } } };
+
 export function reasoningExtras(cfg) {
   if (!(cfg.disable_reasoning ?? true)) return {};
   const raw = (cfg.reasoning_off_body || DEFAULT_REASONING_OFF).trim();
@@ -231,22 +236,28 @@ const MISSING = Symbol('missing');
 // follows `parts` down into `cur`. A number into a list that fails further down is tried with the other elements of the list, in
 // order: "content.0.text" finds the text block of an answer that starts with a {"type": "thinking"} block, and still means "the
 // first one" whenever the first one fits.
-function walk(cur, parts) {
+function walk(cur, parts, json = false) {
   if (!parts.length) return cur;
   const [part, ...rest] = parts;
+  if (json && typeof cur === 'string') {                    // a text with JSON in it (a "structured output" answer): opened and followed on
+    let inner;
+    try { inner = JSON.parse(cur.replace(/^\s*```(?:json)?\s*|\s*```\s*$/gi, '')); } catch { return MISSING; }
+    return inner && typeof inner === 'object' ? walk(inner, parts, json) : MISSING;
+  }
   if (Array.isArray(cur)) {
     if (!/^\s*[+-]?\d+\s*$/.test(part)) return MISSING;
     const i = parseInt(part, 10);
     const order = i >= 0 && i < cur.length ? [i, ...[...cur.keys()].filter(j => j !== i)] : [];
-    for (const j of order) { const r = walk(cur[j], rest); if (r !== MISSING) return r; }
+    for (const j of order) { const r = walk(cur[j], rest, json); if (r !== MISSING) return r; }
     return MISSING;
   }
-  if (cur && typeof cur === 'object' && Object.hasOwn(cur, part)) return walk(cur[part], rest);
+  if (cur && typeof cur === 'object' && Object.hasOwn(cur, part)) return walk(cur[part], rest, json);
   return MISSING;
 }
 
-export function dig(data, path) {
-  const cur = walk(data, path.trim().split('.'));
+// `json`: a text on the way that holds JSON is opened (the path may go on inside it)
+export function dig(data, path, { json = false } = {}) {
+  const cur = walk(data, path.trim().split('.'), json);
   if (cur === MISSING) throw new TranslateError(tr("응답에서 '{path}' 를 찾지 못했습니다", { path }) + ': ' + jsonShort(data, 150));
   if (typeof cur !== 'string') throw new TranslateError(tr("응답의 '{path}' 가 글자가 아닙니다", { path }) + ': ' + jsonShort(cur, 100));
   return cur;
@@ -304,22 +315,33 @@ export class Translator {
   }
 
   // what the AI gets as the user message, by glossary mode (full: the line; list: matching entries, then the line; mixed: single
-  // meanings in parentheses, the other entries listed before the line)
-  async userText(cfg, text) {
+  // meanings in parentheses, the other entries listed before the line). In two parts: `head` = "Glossary for this message:\n<entries>\n\nMessage:\n" (empty when there are no entries) and `line` = the line itself
+  async userParts(cfg, text) {
     const m = glossaryMode(cfg), g = this.glossary;
     if (m === 'list') {
       const found = await g.matchedList(text, cfg.glossary_file);
       if (found) {
         log.info(`단어장 목록: ${short(text, 60)} | ${found.split('\n').length}개`);
-        return `Glossary for this message:\n${found}\n\nMessage:\n${text}`;
+        return { head: `Glossary for this message:\n${found}\n\nMessage:\n`, line: text };
       }
     }
     if (m === 'mixed') {
       const [out, found] = await g.applyMixed(text, cfg.glossary_file);
       if (out !== text || found) log.info(`단어장 복합: ${short(text, 60)} -> ${short(out, 80)} | 목록 ${found ? found.split('\n').length : 0}개`);
-      return found ? `Glossary for this message:\n${found}\n\nMessage:\n${out}` : out;
+      return { head: found ? `Glossary for this message:\n${found}\n\nMessage:\n` : '', line: out };
     }
-    return text;
+    return { head: '', line: text };
+  }
+
+  // the whole user message as it always was: the entries of the glossary and then the line
+  async userText(cfg, text) { const { head, line } = await this.userParts(cfg, text); return head + line; }
+
+  // the user message as the template of the settings makes it: {{ori_msg}} = the line (with the parentheses of the mixed mode), {{prev_chat:N}} = the lines the service put in cfg.prev_lines (usermsg.js).
+  // The entries of the glossary (modes "list" and "mixed") are always in FRONT of everything, with their "Message:" after them, as the prompt tells the AI: the template is what comes after "Message:".
+  // The default template gives what it always gave.
+  async userMessage(cfg, text) {
+    const { head, line } = await this.userParts(cfg, text);
+    return head + renderUserMessage(cfg.user_prompt, line, Array.isArray(cfg.prev_lines) ? cfg.prev_lines : []);
   }
 
   // ---- OpenAI compatible
@@ -328,7 +350,7 @@ export class Translator {
     const payload = {
       messages: [
         { role: 'system', content: await renderPrompt(this.glossary, cfg.prompt, cfg.target_lang ?? '한국어', glossaryMode(cfg), cfg.extra_prompt, cfg.glossary_file) },
-        { role: 'user', content: await this.userText(cfg, text) },
+        { role: 'user', content: await this.userMessage(cfg, text) },
       ],
       temperature: Number(cfg.temperature ?? 0.2),
       max_tokens: Math.trunc(Number(cfg.max_tokens ?? 300)),
@@ -342,24 +364,46 @@ export class Translator {
     const serverKey = base + '\n' + (payload.model || '');
     const url = base + '/chat/completions';
 
+    const structured = cfg.ai_structured === true;
+    if (structured) payload.response_format = STRUCTURED_FORMAT;
     const call = async body => {
       const withExtras = Object.keys(extras).length && !this.extrasRejected.has(serverKey);
       this.logRequest(cfg, 'openai', withExtras ? { ...body, ...extras } : body, base + '/chat/completions | ');
-      if (withExtras) {
-        try { return await this.http.json(url, { ...body, ...extras }, headers, timeout); }
-        catch (e) {
-          if (!(e instanceof TranslateError) || !String(e.message).startsWith('HTTP 400')) throw e;
-          this.extrasRejected.add(serverKey);                // the server dislikes the extra fields: stop sending them
+      try {
+        if (withExtras) {
+          try { return await this.http.json(url, { ...body, ...extras }, headers, timeout); }
+          catch (e) {
+            if (!(e instanceof TranslateError) || !String(e.message).startsWith('HTTP 400')) throw e;
+            this.extrasRejected.add(serverKey);                // the server dislikes the extra fields: stop sending them
+            try { return await this.http.json(url, body, headers, timeout); }
+            catch (e2) { if (e2 instanceof TranslateError && String(e2.message).startsWith('HTTP 400')) this.extrasRejected.delete(serverKey); throw e2; }       // (it refuses without them too: they were not the cause)
+          }
         }
+        return await this.http.json(url, body, headers, timeout);
+      } catch (e) {
+        // a server that does not know the structured output says so with an error: the way back is to switch the option off, and the message says it
+        if (structured && e instanceof TranslateError && /^HTTP (400|422)/.test(String(e.message))) throw new TranslateError(e.message + ' | ' + tr('구조화된 출력 때문일 수 있습니다. 옵션 "구조화된 출력"을 끄고 다시 시도하세요.'));
+        throw e;
       }
-      return this.http.json(url, body, headers, timeout);
     };
     const parse = data => {
       this.noteUsage(ctx, data);
       let choice, msg, out;
       try { choice = data.choices[0]; msg = choice.message; out = msg.content || ''; }
       catch { throw new TranslateError(tr('예상하지 못한 응답 형식') + ': ' + jsonShort(data, 150)); }
-      return [cleanLlmOutput(out), !!(msg.reasoning_content || msg.reasoning), choice.finish_reason ?? null];
+      const finish = choice.finish_reason ?? null;
+      let text = cleanLlmOutput(out);
+      if (structured && text) {
+        let obj;
+        try { obj = JSON.parse(text.replace(/^\s*```(?:json)?\s*|\s*```\s*$/gi, '')); } catch { obj = undefined; }
+        if (obj === undefined) {
+          if (finish === 'length') return ['', false, finish];                       // (cut off: the retry with the bigger budget below, else the message of the cut)
+          throw new TranslateError(tr('구조화된 출력(JSON)으로 답이 오지 않았습니다. 이 서버나 모델이 지원하지 않는 것 같습니다. 옵션 "구조화된 출력"을 끄세요.') + ': ' + text.slice(0, 100));
+        }
+        if (!obj || typeof obj !== 'object' || typeof obj.translation !== 'string') throw new TranslateError(tr('답은 JSON이지만 "translation" 글자가 없습니다. 이 서버나 모델이 구조화된 출력을 제대로 지키지 않는 것 같습니다. 옵션 "구조화된 출력"을 끄세요.') + ': ' + text.slice(0, 100));
+        text = obj.translation.trim();
+      }
+      return [text, !!(msg.reasoning_content || msg.reasoning), finish];
     };
 
     let [out, reasoned, finish] = parse(await call(payload));
@@ -371,6 +415,7 @@ export class Translator {
       [out, reasoned, finish] = parse(await call({ ...payload, max_tokens: big }));
     }
     if (!out) {
+      if (structured && finish === 'length' && !reasoned) throw new TranslateError(tr('구조화된 출력이 중간에 잘렸습니다. "답변 최대 길이"를 늘리거나 옵션 "구조화된 출력"을 끄세요.'));
       if (reasoned || finish === 'length') throw new TranslateError(tr("모델이 추론에 토큰을 다 써서 답이 비었습니다 (finish={finish}). 모델의 추론을 끄거나 '추론 끄기용 JSON'을 모델에 맞게 고치세요", { finish: finish ?? 'None' }));
       throw new TranslateError(tr('빈 응답 (finish={finish})', { finish: finish ?? 'None' }));
     }
@@ -489,7 +534,7 @@ export class Translator {
       [sent, words] = await this.glossary.applyGoogleMasked(text, cfg.glossary_file, cfg.glossary_style || 'paren', first + 1);
       if (words.length) log.info(`단어장 적용: ${short(text, 60)} -> ${short(sent, 60)} | ${words.join(', ')}`);
     }
-    if (llm) sent = await this.userText(cfg, text);
+    if (llm) sent = await this.userMessage(cfg, text);
     const vals = {
       text: sent, key, key1, key2, target: code, TARGET: code.toUpperCase(),
       system: llm ? await renderPrompt(this.glossary, cfg.prompt, cfg.target_lang ?? '한국어', glossaryMode(cfg), cfg.extra_prompt, cfg.glossary_file) : '',
@@ -520,7 +565,7 @@ export class Translator {
       data = await this.http.json(url, anthropicBody(url, fillJson(JSON.parse(bodyTpl), vals)), headers, timeout);
     }
     this.noteUsage(ctx, data);
-    let out = dig(data, cfg.custom_path);
+    let out = dig(data, cfg.custom_path, { json: cfg.custom_parse_json === true });
     out = llm ? cleanLlmOutput(out) : out.trim();
     if (!out) throw new TranslateError(tr('빈 응답'));
     if (words.length) out = unmaskLinks(out, [...new Array(first).fill(null), ...words]);
@@ -529,6 +574,11 @@ export class Translator {
 
   // ---- entry points
   async translate(cfg, text) {
+    if (cfg.translator === 'multi') {                    // (여러 서버 asked for directly - the sending, the tests, a tooltip: the first server that does not rest; the chat lines are shared out by the service)
+      const r = sharedPool.primary(cfg);
+      if (!r) throw noServerError(cfg);
+      cfg = { ...cfg, ...r.patch };
+    }
     const mode = cfg.translator ?? 'none';
     let where = '-';
     if (mode === 'google') where = googleKey(cfg) ? 'Google v2(키)' : 'Google gtx(키 없음)';
@@ -555,5 +605,6 @@ export class Translator {
   }
 
   // what the player types -> the language of the people they talk to (cfg.send_lang, the source is detected)
-  translateOutgoing(cfg, text) { return this.translate(applyRoute(sendCfg(cfg), sendRoute(cfg), true), text); }
+  // (the user message template belongs to the received lines: what the player sends goes as it is)
+  translateOutgoing(cfg, text) { return this.translate({ ...applyRoute(sendCfg(cfg), sendRoute(cfg), true), user_prompt: '', prev_lines: [] }, text); }
 }

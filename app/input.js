@@ -12,10 +12,11 @@ const EMPTY_ENTER_AFTER_MS = 250;                           // an Enter on empty
 const langOf = label => String(label || '').replace(/^\s*→\s*/, '');
 
 listen('input-open', ev => {
-  cmd.value = ''; box.value = ''; busy = false; openedAt = performance.now();
+  cmd.value = ev.payload.prefix || ''; box.value = ''; busy = false; openedAt = performance.now();                     // (prefix: a name was clicked, "/w Name")
   lang.textContent = langOf(ev.payload.label);
   setTimeout(() => box.focus(), 30);                          // the keyboard starts in the sentence field
 });
+listen('input-prefix', ev => { cmd.value = ev.payload.prefix || ''; setTimeout(() => box.focus(), 0); });          // (a name was clicked while the box is open)
 listen('input-busy', () => { busy = true; lang.textContent = '…'; });
 listen('input-ready', ev => { busy = false; lang.textContent = langOf(ev.payload.label); setTimeout(() => box.focus(), 0); });
 listen('input-close', async () => { cmd.value = ''; box.value = ''; busy = false; await thisWin.hide(); });

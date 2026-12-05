@@ -8,6 +8,7 @@
 // Port of upkeep.py. Keys are compared as JSON text (the Python tuples).
 import { modesInUse, onlySendingUses, withMethod, glossaryFiles } from './translate_rules.js';
 import { googleKey, sendCfg } from './translate.js';
+import { resolveAll } from './multi.js';
 
 export const LOST_AFTER = 5.0;           // seconds without a matrix before the hint shows (first start: at once)
 const J = JSON.stringify;
@@ -35,6 +36,10 @@ export function connKey(cfg) {
   const mode = cfg.translator ?? 'none';
   const out = { [mode]: modeKey(cfg, mode) };
   if (modesInUse(cfg).has('openai')) out.openai = modeKey(cfg, 'openai');
+  if (modesInUse(cfg).has('multi')) {                      // 여러 서버: one check per distinct connection (a pseudo method "multi#<id>", its value = the connection)
+    delete out.multi;
+    for (const r of resolveAll(cfg)) out['multi#' + r.id] = ['multi', r.sig];
+  }
   return out;
 }
 

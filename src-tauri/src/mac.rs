@@ -209,6 +209,7 @@ fn mac_key(vk: i32) -> Option<u16> {
         0x30..=0x39 => DIGITS[(vk - 0x30) as usize],
         0x70..=0x7B => FKEYS[(vk - 0x70) as usize],
         0x0D => 36,   // Enter (Return)
+        0x10D => 76,  // Enter of the number pad (the pages' own code, see win.rs NUM_ENTER_VK)
         0x20 => 49,   // Space
         0x09 => 48,   // Tab
         0x08 => 51,   // Backspace (the Mac "delete")
@@ -883,6 +884,8 @@ fn ensure_hook() -> bool {
 }
 
 pub fn start_wheel_hook() {}
+/// (Windows keeps the number pad Enter with a hook of the keyboard; here it is a key of its own: nothing to start.)
+pub fn start_key_hook() {}
 
 /// The panes of a control center that want the wheel (in place of the earlier ones of that center): (key, rectangle in pixels). The tap works in points (top left origin).
 /// false = the tap cannot be had yet (no permission).

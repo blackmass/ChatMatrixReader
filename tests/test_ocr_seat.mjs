@@ -92,3 +92,16 @@ function world({ reading = true } = {}) {
   eq(w.line('@RT', '9').map(e => e.type), ['Notice', 'LineAdded'], 'a real censored message after them: the beginning is told');
   const fill = w.give(w.p.fillOcr(7, 'hello from discord')); check(fill.length && fill[0].type === 'LineUpdated', 'a quiet line is filled in its place when it was read');
   const v = world(); v.setReading(false); eq(v.line('@RT', '3,q'), [], 'no reading (the OCR is off): nothing for a quiet line either'); }
+
+{ // the state line of the addon is the heartbeat of the reading: the first one of a restriction tells that the reading begins (in its place of the chat), without waiting for a censored message
+  const CS = (n, mode) => `2,${n},34,190,426,188,-6,40,6,12,17,14,0,1920,1080,100,7${mode === undefined ? '' : ',' + mode}`;
+  const w = world();
+  eq(w.line('@CS', CS(1, 1)).map(e => [e.type, e.text]), [['Notice', 'START']], 'heartbeat: the first state line of a restriction: the beginning is told at once (no censored message needed)');
+  eq(w.line('@CS', CS(2, 1)), [], 'heartbeat: the next ones: nothing (once)');
+  eq(w.line('@RT', '5').map(e => e.type), ['LineAdded'], 'heartbeat: the first censored message afterwards only has its place');
+  eq(w.line('@RS', '').map(e => e.text), ['END'], 'heartbeat: the end line ends it in its place');
+  eq(w.line('@CS', CS(3, 1)).map(e => e.text), ['START'], 'heartbeat: another restriction later: told again');
+  const q = world(); eq([q.line('@CS', CS(1, 2)), q.line('@CS', CS(2, 3)), q.line('@CS', CS(3))], [[], [], []], 'heartbeat: a quiet reading, a test, an older addon (no mode): nothing told');
+  const off = world(); off.setReading(false); eq(off.line('@CS', CS(1, 1)), [], 'heartbeat: the OCR is not reading (off, no window ...): nothing told');
+  eq(world().line('@CS', 'nonsense'), [], 'heartbeat: a wrong state line is nothing');
+}

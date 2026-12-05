@@ -24,6 +24,7 @@ export class InGameInput {
   constructor({ getCfg, io, onHold = () => {}, now = () => performance.now() / 1000 }) {
     Object.assign(this, { getCfg, io, onHold, now });
     this.req = null;                                 // the request that is waited for: { n, at, dead }
+    this.boxOpen = null;                             // the game's chat box: true / false as the addon told it ("@IN box,1|0"), null = not told (an old addon, or not yet)
     this.toldNone = false;                           // the note in the window is given once per run
   }
 
@@ -32,6 +33,7 @@ export class InGameInput {
     const parts = String(line.sender ?? '').split(',');
     const cmd = parts[0];
     if (cmd === 'state') { this.onHold(parts[1] === '1'); return; }
+    if (cmd === 'box') { this.boxOpen = parts[1] === '1'; return; }
     const n = Number(parts[1]);
     if (BAD(n)) return;
     if (cmd === 'cancel') { if (this.req && this.req.n === n) this.kill(this.req, 'cancelled by the addon'); return; }
@@ -64,7 +66,7 @@ export class InGameInput {
       if (err) { await this.io.say('⚠ ' + err, true); return; }
       if (!(await this.io.putClipboard(res.text))) { await this.io.say('⚠ ' + tr('클립보드에 복사하지 못했습니다'), true); return; }
       log.info(`게임 입력칸 번역 #${req.n}: 클립보드에 복사 (${new TextEncoder().encode(res.text).length}바이트)`);
-      if (cfg.send_show_log ?? false) await this.io.showSent(res.text, cfg);
+      if (cfg.send_show_log ?? false) await this.io.showSent(res.text, cfg, res.sentence);
       if (res.note) await this.io.say(res.note);
       if (cfg.send_autopaste) {
         const g = await this.io.game();

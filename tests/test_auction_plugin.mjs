@@ -364,6 +364,13 @@ const { parseManifest } = await import('../app/core/plugins.js');
     eq([r.added, r.replaced, r.same, r.skipped, Object.keys(r.table.items), r.table.items[5][0], r.table.nameless, r.table.build, Object.keys(table.items)], [2, 1, 1, 1, ['5', '6', '7', '20'], 'new5', '8-9', 'b', ['5', '6']], 'merge: a row of the game is added or replaces the table (the same row is no change, a bad row is skipped), the numbers leave "nameless", the table that was given is not changed');
     const { merge } = await import(at('tools/merge_learned.mjs')); const m = merge(table, L.toObject()); eq([m.added, m.replaced, m.same, m.items.nameless], [2, 1, 1, '8-9'], 'merge: the command line tool does the same from the file user/learned.json'); }
 
+  { // rows that come in WHILE the file is written are not saved by that write: they stay "unsaved", and the next save writes them (they were lost at a restart)
+    const ff = memFiles(), L = new Learned(); L.put(1, ['a', 0, 0, 0, 1, 1, 0, 0, 1]);
+    const slow = { ...ff, write: async (p, t) => { L.put(2, ['b', 0, 0, 0, 1, 1, 0, 0, 1]); await new Promise(r => setTimeout(r, 5)); return ff.write(p, t); } };
+    await writeLearned(slow, L);
+    eq([L.unsaved > 0, Object.keys(JSON.parse(ff.d.get(LEARNED_FILE)).rows).length], [true, 1], 'learned: a row that came in while the file was written is still unsaved');
+    await writeLearned(ff, L);
+    eq([L.unsaved, JSON.parse(ff.d.get(LEARNED_FILE)).rows.length], [0, 2], 'learned: and the next write has it'); }
   // the service, with a stand-in for the program: the lines that the addon sends, and what the service keeps
   { const st = store(), ff = memFiles(); let t = 10_000_000, rounds = 0; const handlers = { items: [], done: [] }, said = [];
     const cmr = { options: { get: async () => ({ game_locale: 'koKR' }), onChange: () => {} }, storage: st, files: ff, log: () => {}, chat: { inject: async a => { said.push(a.text); } },

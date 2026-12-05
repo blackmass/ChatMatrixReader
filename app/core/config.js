@@ -11,6 +11,8 @@ import { pyInt, truthy } from './winconf.js';
 import { normalizeWidgets } from '../widgets/registry.js';
 import { isMac } from '../platform.js';
 import * as hotkeys from './hotkeys.js';
+import { normalizeSlots, normalizeWait } from './multi.js';
+import { normalizePresets, selected as selectedPreset, AI_KEYS, CUSTOM_KEYS } from './presets.js';
 import * as toolbar from './toolbar.js';
 import { DEFAULT_PROMPT, DEFAULT_EXTRA_PROMPT, DEFAULT_SEND_EXTRA_PROMPT, DEFAULT_SEND_PROMPT, DEFAULT_OCR_PROMPT, DEFAULT_CAPTURE_PROMPT } from './prompts.js';
 import { LEGACY_DEFAULT_PROMPTS } from './prompts_legacy.js';
@@ -24,12 +26,18 @@ export const VERSION = 3;                      // the format of config.json; a f
 export const DEFAULTS = {
 
     // translation
-    translator: 'google',   // none | openai | google | custom
+    translator: 'google',   // none | openai | google | custom | multi
     target_lang: '한국어',
     language: '',   // '' = system language, else a locale/<code>.txt name (ko-KR = built in)
     api_url: 'http://localhost:1234/v1',
     api_model: '',
     api_key: '',
+    multi_mode: 'rotate',   // 여러 서버: how the lines are shared out: 'rotate' (번갈아) | 'overflow' (밀어내기) (core/multi.js)
+    multi_wait_ms: 300,     // 밀어내기 대기 시간: how long a line waits for a better (earlier) server before it goes to a later one that is idle; 0 = does not wait
+    multi_slots: [],        // the servers of 여러 서버 in order: [{ kind: 'ai' | 'custom' (a preset by its name) | 'google_free' | 'google', preset }]
+    ai_preset: '',       // the selected one of them ('' = none: the boxes are the user's own); what the boxes have is not written into it until the user saves
+    ai_presets: [],      // saved connections of the AI server: [{ name, values: { api_url, api_model, api_key } }] (core/presets.js)
+    custom_presets: [],  // saved requests of the server of the user's own (the names are free: not the ones of the program's presets)
     custom_preset: '',   // custom HTTP translator: preset name (informational) and the request settings
     custom_key: '',
     custom_url: '',
@@ -45,14 +53,19 @@ export const DEFAULTS = {
     glossary_google: true,   // also apply the glossary to Google translation
     glossary_mode: 'full',   // AI: full = the whole glossary in the prompt | list = the entries that occur in the line, before it | mixed = single meanings in parentheses, the rest listed
     glossary_style: 'paren',   // paren: LFM(구인) | replace: 구인
-    by_method: {},   // 3.2.1: what a translation method has of its own: { google | openai | custom: { glossary_file, glossary_google, glossary_mode, glossary_style, extra_prompt, prompt } }. A method that is not here follows the settings above (translate_rules.js withMethod)
+    user_prompt: '{{ori_msg}}',   // 3.2.2: the user message of the AI (what is sent with the line; {{ori_msg}} = the line, {{prev_chat:N}} = the last N lines of the chat). The default is the request as it always was (core/usermsg.js)
+    context_same_channel: true,   // {{prev_chat}}: only the lines of the channel of the line (off: the lines of every collected channel)
+    context_minutes: 5,           // {{prev_chat}}: only the lines of the last minutes
+    by_method: {},   // 3.2.1: what a translation method has of its own: { google | openai | custom: { glossary_file, glossary_google, glossary_mode, glossary_style, extra_prompt, prompt, user_prompt } }. A method that is not here follows the settings above (translate_rules.js withMethod)
     disable_reasoning: true,
+    ai_structured: false,   // the AI server answers in a JSON shape ({"translation": ...}; response_format json_schema): not every server does. Off = as always
+    custom_parse_json: false,   // the own server: a text in the answer that holds JSON is opened and the place of the translation may go on inside it
     reasoning_off_body: DEFAULT_REASONING_OFF,
     temperature: 0.2,
     timeout: 30,
     max_tokens: 300,
     skip_same_lang: true,
-    channel_route: {},   // channel code -> 'google_free' | 'google' | 'openai' | 'custom' | 'off' (missing = the translation tab's method)
+    channel_route: {},   // channel code -> 'google_free' | 'google' | 'openai' | 'custom' | 'multi' | 'off' (missing = the translation tab's method)
     win1_off: [],   // channels NOT shown in the main window (empty = all; see winconf.py)
     main_name: '',   // the name of the main window (shown in its tab); '' = the default name
     child_windows: [],   // extra windows (winconf.py): id, name, enabled, channels, geometry, font_family, font_size, opacity
@@ -69,6 +82,8 @@ export const DEFAULTS = {
     send_route: 'default',   // the translation method for sending: 'default' = the translation tab's | google_free | google | openai | custom
     send_lang: 'English',
     send_hotkey: 'Shift+Enter',
+    name_click: false,   // a click on the name of a speaker in a translation window: the input line with "/w name" (or the text on the clipboard when the input line cannot be used)
+    send_hotkey_side: 'both',   // which Shift / Ctrl / Alt of the keyboard counts for the send hotkey: both | left | right (Windows only)
     send_back_check: false,  // with send_show_log: the sent text is shown as a line of its own ("[보내기]") and translated back into the target language under it ("[재번역]"), to check what was sent
     send_show_log: false,   // show the translated text sent (the '↗' line) in the window; off: it comes back as a chat line
     send_autopaste: false,   // press Ctrl+V in the game for you (off: you press it)
@@ -137,6 +152,7 @@ export const DEFAULTS = {
     class_colors: true,   // colour the speaker's name by class (needs the addon to send the class)
     bottom_stick: false,   // few lines sit at the bottom of the window (new lines push the older ones up)
     text_align: 'left',   // left | center | right: where the lines sit in the window
+    valign: 'top',        // top | middle | bottom: where few lines sit (a file with only `bottom_stick` true is 'bottom')
     head_mode: '',   // what stands before a line: detail | basic | nochan | body ('' = from channel_detail)
     channel_detail: false,   // show the line codes '(S) (W→) (C1) (!LT)' as before; off: only '(1)' for numbered channels
     show_time: true,   // prefix every line with the time it was read
@@ -166,6 +182,8 @@ export const DEFAULTS = {
     ocr_read: isMac ? 'vision' : 'windows', // who reads the letters: ai | custom | windows | vision. The system's own engine by default (Windows OCR; on a Mac macOS Vision, which is not ready yet: see core/ocr.js)
     ocr_win_lang: '',                      // the language Windows OCR reads (a language tag: ko, en-US); empty = the languages of the Windows user (docs/HANDOFF.md 4-0j)
     ocr_x2: false,                  // Windows OCR and macOS Vision: the picture is made 2 times as large before it is read (it can help with small letters). Off by default; not the AI reader (it gets its own picture)
+    obs_enabled: false,                    // the broadcast output (app/obs_host.js): a web server on 127.0.0.1 that gives the text of a translation window to the browser source of OBS. Off until the user turns it on
+    obs_port: 5390,                        // its port (1024..65535)
     ocr_ai_url: '', ocr_ai_model: '', ocr_ai_key: '',   // the AI server that reads: empty = the one of the translation tab
     ocr_custom_preset: '', ocr_custom_url: '', ocr_custom_key: '', ocr_custom_headers: '', ocr_custom_body: '', ocr_custom_path: '',   // the server of the user's own that reads (ocr_read 'custom'): the address, the key and the headers are the ones of the custom server of the translation tab when empty; the body (JSON with {image} {mime} {imageurl} {system}) and the place of the words in the answer are its own
     ocr_ai_parallel: 1,                    // how many readings go to the AI server at the same time (1..4); 1 unless the server answers side by side
@@ -203,6 +221,8 @@ export function normalize(saved) {
   delete cfg.opacity;
   const vt = own(cfg, 'voice_translate') ? cfg.voice_translate : true; delete cfg.voice_translate;
   if (vt === false && !(isObj(cfg.channel_route) && own(cfg.channel_route, '!VC'))) cfg.channel_route = { ...(isObj(cfg.channel_route) ? cfg.channel_route : {}), '!VC': 'off' };
+  if (!winconf.VALIGNS.includes(s.valign)) cfg.valign = cfg.bottom_stick === true ? 'bottom' : 'top';
+  cfg.bottom_stick = cfg.valign === 'bottom';
   cfg.child_windows = winconf.normalize(cfg.child_windows);
   for (const w of cfg.child_windows) if (w.blur === 3) w.blur = 2;
   if (cfg.blur === 3) cfg.blur = 2;
@@ -221,6 +241,21 @@ export function normalize(saved) {
   cfg.auto_copy = cfg.auto_copy === true;
   cfg.read_matrix = cfg.read_matrix !== false;
   cfg.capture_mode = cfg.capture_mode === 'window' ? 'window' : 'screen';
+  cfg.user_prompt = typeof cfg.user_prompt === 'string' && cfg.user_prompt.length <= 20000 && cfg.user_prompt.trim() ? cfg.user_prompt : '{{ori_msg}}';
+  cfg.context_same_channel = cfg.context_same_channel !== false;
+  cfg.context_minutes = Number.isFinite(Number(cfg.context_minutes)) && Number(cfg.context_minutes) >= 1 && Number(cfg.context_minutes) <= 120 ? Math.round(Number(cfg.context_minutes)) : 5;
+  cfg.name_click = cfg.name_click === true;
+  cfg.ai_presets = normalizePresets(cfg.ai_presets, AI_KEYS);
+  cfg.custom_presets = normalizePresets(cfg.custom_presets, CUSTOM_KEYS);
+  cfg.ai_preset = selectedPreset(cfg.ai_presets, cfg.ai_preset);
+  cfg.multi_mode = cfg.multi_mode === 'overflow' ? 'overflow' : 'rotate';
+  cfg.multi_wait_ms = normalizeWait(cfg.multi_wait_ms);
+  cfg.multi_slots = normalizeSlots(cfg.multi_slots);
+  cfg.send_hotkey_side = ['both', 'left', 'right'].includes(cfg.send_hotkey_side) ? cfg.send_hotkey_side : 'both';
+  cfg.ai_structured = cfg.ai_structured === true;
+  cfg.custom_parse_json = cfg.custom_parse_json === true;
+  cfg.obs_enabled = cfg.obs_enabled === true;
+  cfg.obs_port = Number.isInteger(cfg.obs_port) && cfg.obs_port >= 1024 && cfg.obs_port <= 65535 ? cfg.obs_port : 5390;
   cfg.ocr_enabled = cfg.ocr_enabled === true;
   if (!['ondemand', 'resident'].includes(cfg.ocr_when)) cfg.ocr_when = 'ondemand';
   for (const k of ['ocr_custom_preset', 'ocr_custom_url', 'ocr_custom_key', 'ocr_custom_headers', 'ocr_custom_body', 'ocr_custom_path']) cfg[k] = typeof cfg[k] === 'string' ? cfg[k] : '';

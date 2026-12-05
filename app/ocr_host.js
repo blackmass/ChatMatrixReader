@@ -6,7 +6,7 @@ import { findLines, groupLines } from './core/ocr_lines.js';
 import { Watch, Recent, signatureOf, judge, steady, RESETTLE } from './core/ocr_auto.js';
 import { sub } from './core/image.js';
 import { BarScan } from './core/ocr_scan.js';
-import { regionOf } from './core/ocr_state.js';
+import { regionOf, parseState } from './core/ocr_state.js';
 import { AiReader, WindowsReader, VisionReader } from './core/ocr_read.js';
 import { encodeBGRA } from './imgenc.js';
 import { ocrOn, reader, readerWhy, stripStamp } from './core/ocr.js';
@@ -98,6 +98,7 @@ export function startOcr({ settings, capture, pipeline, publish, http, listen, e
     const entry = bars.onLine(line, nowSec());                            // (the ledger of the messages and the state of the chat window, for the way with the bars)
     // (with the numbers of the addon the reading begins by itself with the first "@RT" line of a restriction; the ledger of "[restricted]" lines is only for an older addon)
     if (text === '[restricted]') { if (!bars.useT() && !watch.on(nowSec())) bars.begin(entry ? entry.seq - 1 : undefined); watch.restricted(nowSec()); watch.line(); return; }
+    if (ch === '@CS') { const st = parseState(text); if (st && st.mode !== undefined) watch.beat(nowSec()); return; }          // (the heartbeat of the addon: the reading is on while the state lines come: core/ocr_auto.js Watch.beat)
     if (ch === '@RT') { watch.keep(nowSec()); return; }                  // (a censored message of the first chat window, with its number: the reading is on)
     if (ch === '@RS') { watch.ended(nowSec()); return; }
     if (ch.startsWith('!') || ch.startsWith('@')) return;                                     // (voice, plugins, the OCR lines themselves)

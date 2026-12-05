@@ -10,9 +10,10 @@ import { Joiner } from './joiner.js';
 import { log, fmt } from './log.js';
 import * as winconf from './winconf.js';
 import { tr } from './i18n.js';
+import { ChatContext } from './usermsg.js';
 import { matchesSkipRegex, shouldTranslate, skipReason, routeFor, ROUTE_OFF } from './translate_rules.js';
 import { stripStamp } from './ocr.js';
-import { parseRt } from './ocr_state.js';
+import { parseRt, parseState, MODE_RESTRICTED } from './ocr_state.js';
 import { notInstalledText, explainError, LOG_NAME } from './voice_text.js';
 
 export const MAIN = 1;
@@ -23,7 +24,7 @@ export const PING_SYMBOLS = '◈⚑⚠⚔▼';
 export const SHOWN_CODE = { WT: 'W→', BT: 'B→' };
 
 // A part of a line. role: null | "guild" | "protmark" | "ping" | "sender" (cls = class letter when it gets the class colour)
-export const piece = (text, o = {}) => ({ text, quality: o.quality ?? null, tip: o.tip ?? [], role: o.role ?? null, cls: o.cls ?? null });
+export const piece = (text, o = {}) => ({ text, quality: o.quality ?? null, tip: o.tip ?? [], role: o.role ?? null, cls: o.cls ?? null, ...(o.name === true ? { name: true } : {}) });
 
 export function withGuild(pieces) {
   const out = [];
@@ -59,6 +60,10 @@ export function codePrefix(code, mode) {
   return '';
 }
 
+// The channels where a person speaks and "[name]: " stands in front of the words: the name can be clicked (the option name_click: a whisper to that person). Not an emote ("Name waves"), not an NPC,
+// not a Battle.net whisper, not what the program says. A whisper that was sent (WT) has the receiver as its name.
+export const NAME_CODES = /^(?:S|Y|P|PL|R|RL|RW|I|IL|G|O|W|WT|CM|C\d+)$/;
+
 // the beginning of a line in the window with the settings `conf` (null = the main window): the time, the channel mark, "[name]: "
 export function headPieces(line, conf, cfg) {
   conf = conf || cfg;
@@ -67,7 +72,7 @@ export function headPieces(line, conf, cfg) {
   const mark = codePrefix(line.code, mode);
   if (line.sender && mode !== 'body') {
     const cls = winconf.opt(conf, cfg, 'class_colors', true) && Object.hasOwn(chattext.CLASS_COLORS, line.cls) ? line.cls : null;
-    return [piece(`${stamp}${mark}[`), piece(line.sender, { role: 'sender', cls }), piece(']: ')];
+    return [piece(`${stamp}${mark}[`), piece(line.sender, { role: 'sender', cls, name: NAME_CODES.test(line.code) }), piece(']: ')];
   }
   return [piece(`${stamp}${mark}`)];
 }
@@ -91,6 +96,7 @@ export class Pipeline {
     this.ocrHook = null;                                     // { reading(): the OCR reads the restricted lines from the screen now, begin()/end(): the text of the notice (or null) when the reading begins / ends }
     this.ocrSeats = new Map();                               // number t of a censored message -> { id, targets }: the place of its OCR line, kept in the chat from the moment the message came
     this.quietRestricted = null;                             // () -> true while the OCR reads the restricted lines: the notice "chat is restricted" for every line is not needed then
+    this.context = new ChatContext();                       // the last lines that were collected (what {{prev_chat:N}} of the user message of the AI is made of, usermsg.js)
     this.observers = [];                                   // fn(line) for every line that comes in (the plugins that may read the chat): they only watch
     this.lastError = null;
     this.partial = false;
@@ -124,7 +130,7 @@ export class Pipeline {
     for (const f of this.observers) { try { f(line); } catch (e) { log.error('줄을 보는 쪽에서 오류', e); } }
     const cfg = this.getCfg();
     try { log.info(fmt('수신 #%s %s | %s | %d바이트 | %s', line.id ?? '?', line.channel, line.sender ?? '', byteLength(line.text), chattext.readable(line.text).slice(0, 600))); } catch { /* the log must not stop a line */ }
-    if (line.channel === '@CS') return [];                             // (the state of the chat window, for the OCR: not a line)
+    if (line.channel === '@CS') return this.stateOcr(line);            // (the state of the chat window, for the OCR: not a line; but the first one of a restriction tells that the reading begins, in its place of the chat)
     if (line.channel === '@TS' || line.channel === '@TH' || line.channel === '@TK') return [];       // (the tooltip of the game to translate: the observers have it, see core/tip_translate.js; not a line)
     if (line.channel === '@RT') return this.reserveOcr(line);          // (a censored message of the first chat window: its place in the chat is kept for the OCR line)
     if (chattext.isCommand(line.channel) && line.channel !== '@RS') { this.command(line); return []; }
@@ -158,6 +164,7 @@ export class Pipeline {
     const { chat, masked, names, quals, tips, head } = this.build(line, stamp, cfg);
     if (id !== null) chat.id = id;
     if (!chat.translatable) {
+      this.remember(line, chat);
       try { log.info(`번역 안 함 #${line.id ?? '?'} ${line.channel}: ${skipReason(chat.plain, cfg, chattext.checkText(line.text)) || 'not a line that is translated (system / protected ...)'}`); } catch { /* log only */ }
       return [{ type, line: chat, targets, pending: false }];
     }
@@ -168,8 +175,10 @@ export class Pipeline {
     // get the translation of a line it does not have yet)
     this.early = [];
     let queued, early;
-    try { queued = this.translations.submit(chat.id, masked, route); }
+    const ctx = { recent: (n, o) => this.context.recent(n, { ...o, channel: line.channel }) };          // (the lines BEFORE this one: it is remembered after it has been given)
+    try { queued = this.translations.submit(chat.id, masked, route, ctx); }
     finally { early = this.early; this.early = null; }
+    this.remember(line, chat);
     const events = [{ type, line: chat, targets, pending: !!queued }];
     for (const r of early) events.push(...this.onTranslation(r.id, r.result, r.err));
     if (!queued) {
@@ -177,6 +186,13 @@ export class Pipeline {
       events.push({ type: 'Status', text: tr('번역 대기열이 가득 차서 일부 줄을 번역하지 못했습니다') });
     }
     return events;
+  }
+
+  // a collected line is kept as the context of the lines after it (its words as they are: never a translation). Not the notices of the program, not a protected message, not a line that was sent.
+  remember(line, chat) {
+    const code = line.channel;
+    if (chat.protected || (code.startsWith('!') && code !== '!OCR')) return;
+    this.context.add(code, chat.sender, chat.plain);
   }
 
   // -> { chat, masked (the text for the translator), names, quals, tips }
@@ -241,6 +257,17 @@ export class Pipeline {
 
   // ---- the OCR lines keep their place. The line "@RT" of a censored message comes in the order of the chat, so the place of its OCR line is known at once: a line "[OCR] …" is put there, and
   // when the picture has been read the words take its place (LineUpdated), however late that is; a line that could not be read says so there.
+  // The state line of the addon with the mode "restricted" (it comes as the restriction begins and every 2 seconds while it lasts): the reading begins now, and the notice of it is put here, where the restriction
+  // began in the chat (not at the first censored message, which may come much later or not at all). A quiet reading (a protected message) and the older addon (no mode) tell nothing: hook.begin() is told once.
+  stateOcr(line) {
+    const hook = this.ocrHook;
+    if (!hook || !hook.reading() || !hook.begin) return [];
+    const st = parseState(line.text);
+    if (!st || st.mode !== MODE_RESTRICTED) return [];
+    const note = hook.begin();
+    return note ? [{ type: 'Notice', kind: 'system', text: note, stamp: this.clock(), replace: false, tag: '' }] : [];
+  }
+
   reserveOcr(line) {
     const hook = this.ocrHook;
     if (!hook || !hook.reading()) return [];

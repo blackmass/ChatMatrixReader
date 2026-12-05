@@ -32,6 +32,7 @@ mod wincap_mac;
 mod files;
 mod placement;
 mod pluginlib;
+mod obslib;
 mod weblib;
 mod webwin;
 mod procrole;
@@ -295,6 +296,46 @@ async fn plugin_fetch(url: String, method: Option<String>, headers: Option<Vec<(
         data = out;
     }
     Ok(json!({ "status": status, "body": String::from_utf8_lossy(&data), "url": final_url, "type": ctype, "location": location, "modified": modified }))
+}
+
+// ---- the broadcast output (obslib.rs, docs/HANDOFF.md 4-0dh): a web server on 127.0.0.1 that gives the text of a translation window to the browser source of OBS. The hub (obs_host.js) starts it, stops it
+// and gives it what to send; the program itself does nothing with it.
+static OBS: std::sync::Mutex<Option<obslib::Server>> = std::sync::Mutex::new(None);
+
+/// Starts the server on this port (the one that runs is stopped first) -> the port. Fails with the reason in words (the port is in use ...).
+#[tauri::command]
+fn obs_start(port: u16) -> Result<u16, String> {
+    let mut g = OBS.lock().map_err(|_| "the server state is damaged".to_string())?;
+    if let Some(s) = g.take() { s.stop(); std::thread::sleep(std::time::Duration::from_millis(120)); }          // (the old listener lets go of the port within 50 ms)
+    let base = base_dir();
+    let s = obslib::Server::start(port, app_dir(), base.join("fonts"), base.join("locale"))?;
+    let p = s.port;
+    *g = Some(s);
+    Ok(p)
+}
+
+#[tauri::command]
+fn obs_stop() {
+    if let Ok(mut g) = OBS.lock() { if let Some(s) = g.take() { s.stop(); } }
+}
+
+/// What the browser sources are given: `kind` feed | config | i18n, `json` one line of JSON (the hub makes it).
+#[tauri::command]
+fn obs_publish(kind: String, json: String) {
+    if let Ok(g) = OBS.lock() { if let Some(s) = g.as_ref() { s.hub().publish(&kind, &json); } }
+}
+
+/// A hotkey of the send box needs the Enter of the number pad: on Windows the hook that sees it is started (once).
+#[tauri::command]
+fn keys_watch() { win::start_key_hook(); }
+
+/// { running, port, clients }
+#[tauri::command]
+fn obs_status() -> Value {
+    match OBS.lock() {
+        Ok(g) => match g.as_ref() { Some(s) => json!({ "running": true, "port": s.port, "clients": s.hub().clients() }), None => json!({ "running": false, "port": 0, "clients": 0 }) },
+        Err(_) => json!({ "running": false, "port": 0, "clients": 0 }),
+    }
 }
 
 /// The plugin is stopped: its address stops working.
@@ -1527,6 +1568,11 @@ fn main() {
         })
         .invoke_handler(tauri::generate_handler![
             plugin_token,
+            obs_start,
+            obs_stop,
+            obs_publish,
+            obs_status,
+            keys_watch,
             startup_js,
             set_debug_areas,
             plugin_forget,

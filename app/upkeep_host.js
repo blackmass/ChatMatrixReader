@@ -5,6 +5,7 @@
 import * as upkeep from './core/upkeep.js';
 import { sendCfg, googleKey } from './core/translate.js';
 import { onlySendingUses, withMethod, glossaryFiles } from './core/translate_rules.js';
+import { resolveAll } from './core/multi.js';
 import { DEFAULT_PROMPT, DEFAULT_SEND_PROMPT } from './core/prompts.js';
 import { DEFAULT_NAME, safeName } from './core/glossary.js';
 import { log } from './core/log.js';
@@ -28,10 +29,17 @@ export function startUpkeep({ settings, translator, glossary, system }) {
   async function translateTest(mode, quiet = false) {
     let cfg = { ...settings.cfg() };
     if (!mode || mode === 'none') return;
-    if (onlySendingUses(cfg, mode)) cfg = sendCfg(cfg);           // nothing else uses it: the check carries the prompt of the sending
-    cfg.translator = mode;
-    if (!onlySendingUses(settings.cfg(), mode)) cfg = withMethod(cfg);          // (what the method has of its own: its prompt and glossary)
-    const who = mode === 'google' ? 'Google' + (googleKey(cfg) ? ' (API Key)' : '')
+    let slot = null;
+    if (String(mode).startsWith('multi#')) {                       // 여러 서버: one slot's connection (the slot may be gone by now)
+      slot = resolveAll(cfg).find(r => 'multi#' + r.id === mode);
+      if (!slot) return;
+      cfg = withMethod({ ...cfg, ...slot.patch });
+    } else {
+      if (onlySendingUses(cfg, mode)) cfg = sendCfg(cfg);           // nothing else uses it: the check carries the prompt of the sending
+      cfg.translator = mode;
+      if (!onlySendingUses(settings.cfg(), mode)) cfg = withMethod(cfg);          // (what the method has of its own: its prompt and glossary)
+    }
+    const who = slot ? slot.label : mode === 'google' ? 'Google' + (googleKey(cfg) ? ' (API Key)' : '')
       : mode === 'custom' ? (cfg.custom_preset || cfg.custom_url || 'HTTP') : (cfg.api_model || cfg.api_url || 'AI');
     const t0 = performance.now();
     try {

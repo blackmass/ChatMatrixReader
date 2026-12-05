@@ -19,6 +19,7 @@ import * as updatecheck from './core/updatecheck.js';
 import { Usage } from './core/usage.js';
 import { Translator, makeHttp, googleKey } from './core/translate.js';
 import { TranslationService } from './core/translation_service.js';
+import { sharedPool } from './core/multi.js';
 import { Pipeline } from './core/pipeline.js';
 import * as winconf from './core/winconf.js';
 import { startWindows } from './winmanager.js';
@@ -31,6 +32,7 @@ import { startWidgets } from './widgets/hub.js';
 import { startPlugins } from './plugin_host.js';
 import { startActions } from './action_host.js';
 import { startBrowsers } from './browser_host.js';
+import { startObs } from './obs_host.js';
 import { makeInstaller, makeBackend, makeBencher } from './voice_install.js';
 import { ExitWatch } from './core/exitwatch.js';
 import { every } from './core/timings.js';
@@ -63,14 +65,17 @@ function publish(events) {
     history.push(item);
     if (history.length > 400) history.shift();
     emit('feed', item);
+    if (obs) obs.feed(item);                                    // (the broadcast output: the same lines for the browser source of OBS)
   }
 }
 const hubLog = (text, bad) => window.cmrLog?.(text, bad);
 
 let pipeline, windows, tips, ingame, actions;
+let obs = null;
 const service = new TranslationService({
   translator, glossary, getCfg: () => settings.cfg(),
   onResult: (id, result, err) => { if (!(tips && tips.take(id, result, err))) publish(pipeline.onTranslation(id, result, err)); },       // (a token of the tooltip translation is told to it, not to the chat)
+  notify: text => note(text),                                    // (여러 서버: a server was put to rest)
 });
 pipeline = new Pipeline({ getCfg: () => settings.cfg(), translations: service, commands: { IN: line => ingame && ingame.onLine(line), AC: line => actions && actions.onLine(line) }, getWindows: () => settings.cfg().child_windows.filter(c => windows && windows.isOpen(c.id)) });
 
@@ -91,7 +96,8 @@ listen('rpc-test', async ev => {
   if (['google', 'openai', 'custom'].includes(method)) cfg.translator = method;
   if (method !== 'shared') cfg = withMethod(cfg);
   const ms = () => Math.round(performance.now() - t0);
-  const who = cfg.translator === 'google' ? 'Google' + (googleKey(cfg) ? ' (API Key)' : '')
+  const primary = cfg.translator === 'multi' ? sharedPool.primary(cfg) : null;        // (여러 서버: the test goes to the first server that does not rest)
+  const who = primary ? primary.label : cfg.translator === 'google' ? 'Google' + (googleKey(cfg) ? ' (API Key)' : '')
     : cfg.translator === 'custom' ? (cfg.custom_preset || cfg.custom_url || 'HTTP') : (cfg.api_model || cfg.api_url || 'AI');
   try {
     if ((cfg.translator ?? 'none') === 'none') throw new Error(tr('번역 방식이 꺼져 있습니다'));
@@ -237,7 +243,8 @@ const plugins = startPlugins({ settings, files, publish, pipeline, invoke: tauri
   const tellBlur = () => { const mode = !isWin11 ? 'system' : (settings.cfg().capture_mode === 'window' ? 'own' : 'none'); if (mode === told) return; told = mode; tauriInvoke('set_blur_mode', { mode }).catch(() => {}); };
   tellBlur(); settings.onChange(tellBlur);
 }
-const browsers = startBrowsers({ settings, invoke: tauriInvoke, emit: tauriEmit, listen: tauriListen, note: hubLog });          // (the windows of the mini browser: core/browsers.js)
+const browsers = startBrowsers({ settings, invoke: tauriInvoke, emit: tauriEmit, listen: tauriListen, note: hubLog });
+obs = startObs({ settings, invoke: tauriInvoke, emit: tauriEmit, listen: tauriListen, history: () => history, note: hubLog });          // (the broadcast output: obs_host.js)          // (the windows of the mini browser: core/browsers.js)
 windows.setPluginCheck((owner, name) => plugins.windowAllowed(owner, name));       // (a window of a plugin opens only while its plugin runs and may have it)
 
 

@@ -10,7 +10,7 @@ for (const [fn, args, want] of JSON.parse(fs.readFileSync(path.join(HERE, 'golde
   const cap = v => { if (Array.isArray(v)) v.forEach(cap); else if (v && typeof v === 'object') { if (typeof v.bg_opacity === 'number') v.bg_opacity = Math.min(0.99, v.bg_opacity); } return v; };
   cap(want);
   const got = w[fn](...args);
-  const no3 = v => { if (Array.isArray(v)) v.forEach(no3); else if (v && typeof v === 'object') { delete v.clear_on_open; delete v.dock_to; delete v.tab_opacity; delete v.owner; delete v.owner_win; delete v.kind; delete v.page; } return v; };       // (3.x only: an extra window can start empty)
+  const no3 = v => { if (Array.isArray(v)) v.forEach(no3); else if (v && typeof v === 'object') { delete v.clear_on_open; delete v.valign; delete v.dock_to; delete v.tab_opacity; delete v.owner; delete v.owner_win; delete v.kind; delete v.page; } return v; };       // (3.x only: an extra window can start empty)
   eq(no3(got), want, `${fn}(${JSON.stringify(args)})`);
 }
 
@@ -109,4 +109,12 @@ check(w.followsMain({ id: 3 }, 'max_groups') && !w.followsMain({ id: 3, max_grou
   const web = w.normalize([{ id: 7, owner: 'p', owner_win: 'web', kind: 'web', topmost: false, topmost_wow_only: false }, { id: 8, owner: 'p', owner_win: 'web', kind: 'web', topmost: false, topmost_wow_only: true }, { id: 9, topmost: false }]);
   eq([7, 8, 9].map(id => { const c = web.find(x => x.id === id); return [c.topmost, c.topmost_wow_only]; }), [[true, false], [false, true], [false, false]], 'a web window with neither flag is on top when the settings are read; a translation window is left as it is (a window of the system)');
   eq([w.windowMode({ child_windows: [{ id: 7, kind: 'web', topmost: false, topmost_wow_only: false }, { id: 9, topmost: false, topmost_wow_only: false }] }, 7), w.windowMode({ child_windows: [{ id: 9, topmost: false, topmost_wow_only: false }] }, 9)], [1, 0], 'windowMode: a web window is never 0');
+}
+
+// 줄 정렬 (valign): the old switch `bottom` is "bottom", the rest "top"; a stated value wins
+{
+  const g = id => w.normalize([id]).find(c => c.id === id.id);
+  check(g({ id: 3 }).valign === 'top' && g({ id: 3, bottom: true }).valign === 'bottom' && g({ id: 3, bottom: true, valign: 'top' }).valign === 'top', 'valign: from the old switch, a stated value wins');
+  check(g({ id: 3, valign: 'middle' }).valign === 'middle' && g({ id: 3, valign: 'x' }).valign === 'top' && g({ id: 3, bottom: 1, valign: 'x' }).valign === 'bottom', 'valign: middle is kept, a wrong value falls back');
+  check(g({ id: 3, valign: 'bottom' }).bottom === true && g({ id: 3, valign: 'middle', bottom: true }).bottom === false, 'bottom follows valign (older builds read it)');
 }
