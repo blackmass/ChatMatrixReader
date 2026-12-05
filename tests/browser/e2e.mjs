@@ -525,7 +525,7 @@ await opt.locator('#tabs li', { hasText: '창' }).first().click();
 await opt.waitForSelector('.wintool');
 ok(await opt.locator('.wintool select option').count() >= 3, 'options/windows: the picker lists the main window and the extra ones');
 await rowOf('글자 크기').locator('input').fill('14'); await rowOf('글자 크기').locator('input').dispatchEvent('change');
-await opt.locator('.row', { has: opt.locator('b.label', { hasText: '아래쪽에 붙이기' }) }).locator('.switch').click();
+await opt.locator('.row', { has: opt.locator('b.label', { hasText: '줄 정렬' }) }).locator('select').selectOption('bottom');
 await control.waitForTimeout(300);
 const shadow0 = !!cfgFile().shadow_on;
 await opt.locator('.row', { has: opt.locator('b.label', { hasText: '글자 그림자' }) }).locator('.switch').click();

@@ -130,7 +130,7 @@ export function buildRow(row, ctx) {
   } else if (row.type === 'hotkey') {
     // Shift / Ctrl / Alt boxes and a key list (catching the keys themselves is fragile: Enter would end the input)
     const boxes = ['Ctrl', 'Alt', 'Shift'].map(k => { const l = el('label', 'keybox'); const c = el('input'); c.type = 'checkbox'; c.value = k; l.append(c, el('span', '', keyName(k))); ctl.append(l); return c; });
-    const KEYLIST = ['Enter', 'Space', 'Tab', 'Backspace', 'Insert', 'Delete', 'Home', 'End', 'PageUp', 'PageDown', 'Left', 'Up', 'Right', 'Down', '`',
+    const KEYLIST = ['Enter', 'Enter(Num)', 'Space', 'Tab', 'Backspace', 'Insert', 'Delete', 'Home', 'End', 'PageUp', 'PageDown', 'Left', 'Up', 'Right', 'Down', '`',
       ...Array.from({ length: 12 }, (_, i) => 'F' + (i + 1)), ...'ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789'];
     input = el('select', 'hotkeykey');
     if (row.blank) { const o = el('option', '', row.blank); o.value = ''; input.append(o); }          // (row.blank: the text of "no hotkey": the key is empty then)
@@ -142,7 +142,7 @@ export function buildRow(row, ctx) {
     const change = () => {
       const { mods, key } = parts();
       if (key === '') { for (const b of boxes) b.checked = false; commit(''); return; }          // (no hotkey)
-      if (!mods.length && !/^F\d+$/.test(key) && !['Insert', 'Delete', 'Home', 'End', 'PageUp', 'PageDown'].includes(key)) {
+      if (!mods.length && key !== 'Enter(Num)' && !/^F\d+$/.test(key) && !['Insert', 'Delete', 'Home', 'End', 'PageUp', 'PageDown'].includes(key)) {
         err.textContent = '글자·숫자·Enter 같은 키는 Ctrl, Alt, Shift 중 하나와 함께 써야 합니다 (그냥 누르면 채팅이 막힙니다)'; root.classList.add('bad'); return;
       }
       commit(read());

@@ -107,7 +107,7 @@ const cardTitle = (t, c, wid) => `${t.title} › ${c.title || ''}${wid ? ' · ' 
 // ---------------------------------------------------------------- the views
 // who the test box translates with: the method of the translation tab, or (the glossary tab) the page that is open
 let testTab = null;
-const methodName = (cfg, m) => (m === 'google' ? (cfg.google_free || !(cfg.google_api_key || '').trim() ? tr('구글 (무료)') : tr('구글 (API 키)')) : m === 'openai' ? tr('AI 서버') : m === 'custom' ? tr('직접 설정한 서버') : tr('번역 안 함'));
+const methodName = (cfg, m) => (m === 'google' ? (cfg.google_free || !(cfg.google_api_key || '').trim() ? tr('구글 (무료)') : tr('구글 (API 키)')) : m === 'openai' ? tr('AI 서버') : m === 'custom' ? tr('직접 설정한 서버') : m === 'multi' ? tr('여러 서버') : tr('번역 안 함'));
 function updateWho() {
   const cfg = settings.cfg(), m = testTab && testTab.testMethod ? testTab.testMethod() : null;
   $('testWho').textContent = m === 'shared' ? tr('기본 방식 · {name}', { name: methodName(cfg, cfg.translator) }) : methodName(cfg, m || cfg.translator);

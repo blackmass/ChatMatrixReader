@@ -8,6 +8,11 @@ const FIELDS2 = ['version', 'n', 'left', 'bottom', 'width', 'height', 'stripX', 
 // changes every time the addon is loaded (the numbers t start again)
 const OPTIONAL = ['t', 'session'];
 
+// Version 2 may have one more field at the end (an addon of this time; an older reader ignores it): `mode` = what the addon is doing now: 1 the chat is restricted (the game said so, or it was inferred from the
+// messages), 2 a quiet reading (a protected message of the guild Discord ...: no restriction), 3 a test (/cm marks test / all). A line of the state is sent every 2 seconds while it lasts and at once when it begins:
+// it is the heartbeat of the reading (core/ocr_auto.js Watch.beat). No such field = an older addon (the reading goes by the lines of censored messages only).
+export const MODE_RESTRICTED = 1, MODE_QUIET = 2, MODE_TEST = 3;
+
 // the text of the line -> the state, or null when it is not a state of version 1 or 2
 export function parseState(text) {
   const parts = String(text ?? '').trim().split(',');
@@ -26,6 +31,7 @@ export function parseState(text) {
       if (parts[FIELDS.length + i] !== undefined && parts[FIELDS.length + i] !== '' && Number.isFinite(v)) st[OPTIONAL[i]] = Math.round(v);
     }
   }
+  if (v2 && parts.length > FIELDS2.length && parts[FIELDS2.length].trim() !== '') { const m = Number(parts[FIELDS2.length]); if (Number.isInteger(m) && m >= 1 && m <= 9) st.mode = m; }
   if ((st.version !== 1 && st.version !== 2) || st.width <= 0 || st.height <= 0 || st.pitch <= 0 || st.fontH <= 0 || st.fontH > st.pitch || st.pw <= 0 || st.ph <= 0 || st.barW <= 0 || st.barH <= 0) return null;
   return st;
 }

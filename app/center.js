@@ -38,6 +38,8 @@ gameTitle();
 document.documentElement.style.setProperty('--cv-tip-max', T.TIP_MAX_W + 'px');                 // (the width of the tip of a link)
 
 linkHandler.fn = id => emit('chat-link', { id });
+linkHandler.name = name => { if (cfg.name_click === true) emit('name-click', { name }); };               // (the name of a speaker: the hub opens the input line with "/w name", or copies it: send_host.js)
+document.body.classList.toggle('name-click', cfg.name_click === true);
 { const asking = new Map(), tag = Math.random().toString(36).slice(2, 8); let n = 0;                // (an item link: the plugins add lines under its tip, the hub answers with html: core/tooltip.js askLink)
   linkHandler.extra = (name, done) => { const token = `${tag}-${++n}`; asking.set(token, done); if (asking.size > 50) asking.delete(asking.keys().next().value); emit('link-tip-ask', { token, name }); };
   await listen('link-tip-reply', e => { const f = asking.get(e.payload.token); if (f) f(String(e.payload.html || '')); }); }                 // (a link in a line, put there by a plugin: the hub opens it)
@@ -325,7 +327,7 @@ addEventListener('wheel', e => {
   c.lines.scrollTop += e.deltaMode === 1 ? d * 40 : d;
 }, { passive: false });
 
-settings.onChange(c => { const was = cfg.center_scale, wasTitle = cfg.wow_window_title; cfg = c; linkHandler.urls = c.chat_links !== false; if (c.center_scale !== was) applyScale(); if (c.wow_window_title !== wasTitle) gameTitle(); for (const p of panes.values()) p.update(); for (const p of webs.values()) p.update(); sync(); });
+settings.onChange(c => { const was = cfg.center_scale, wasTitle = cfg.wow_window_title; cfg = c; linkHandler.urls = c.chat_links !== false; document.body.classList.toggle('name-click', c.name_click === true); if (c.center_scale !== was) applyScale(); if (c.wow_window_title !== wasTitle) gameTitle(); for (const p of panes.values()) p.update(); for (const p of webs.values()) p.update(); sync(); });
 await listen('win-state', e => { open = new Set([MAIN, ...(e.payload.open || [])]); sync(); });
 await listen('feed', e => { for (const p of panes.values()) p.take(e.payload.seq, e.payload.event, false); });
 await listen('feed-replay', e => { for (const p of panes.values()) p.takeReplay(e.payload.label, e.payload.events); });

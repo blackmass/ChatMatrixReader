@@ -197,3 +197,32 @@ const settle = () => new Promise(r => setTimeout(r, 0));
   await h.tick(1); await settle();
   eq(e.calls, [], 'the AI server reads: no engine of ours is made');
 }
+
+{
+  // the heartbeat (docs/HANDOFF.md 4-0dg): the state line with the mode begins the reading at once, with no censored message; it goes on for as long as the state lines come, however long no message comes
+  // (before: 30 seconds after the last censored line); it ends when they stop (the heartbeat is the end that is not missed) or the end line comes
+  const h = harness();
+  const beat = (n, mode = 1) => h.feed('@CS', STATE(n) + ',' + mode);
+  h.set(scene([{ kind: 'G', rows: 2 }]));
+  beat(1);
+  check(h.notes.filter(t => /제한/.test(t)).length === 1, 'heartbeat: the first state line tells the beginning (no censored message has come)');
+  await h.tick(0.5);
+  let n = 2;
+  for (let i = 0; i < 40; i++) { h.advance(2); beat(n++); await h.tick(0); }                      // (80 seconds with no censored message: the state lines come every 2 seconds)
+  check(h.notes.filter(t => /제한/.test(t)).length === 1 && !h.notes.some(t => /마쳤/.test(t)), 'heartbeat: 80 seconds with no message: still reading, the beginning is not told again and nothing ended');
+  h.advance(7); await h.tick(0);
+  check(h.notes.some(t => /마쳤/.test(t)), 'heartbeat: the state lines stop: the reading ends (no end line was needed)');
+  beat(n++); check(h.notes.filter(t => /제한/.test(t)).length === 2, 'heartbeat: another restriction: told again');
+  h.feed('@RS', '');
+  check(h.notes.filter(t => /마쳤/.test(t)).length === 2, 'heartbeat: the end line ends it in its place (once)');
+  h.advance(5); await h.tick(0);
+  check(h.notes.filter(t => /마쳤/.test(t)).length === 2, 'heartbeat: and nothing again when the heartbeat time is over');
+}
+{
+  // a quiet reading (a protected message): the state line has the mode 2: it keeps the reading on, tells nothing
+  const h = harness();
+  h.set(scene([{ kind: 'G', rows: 1 }]));
+  h.feed('@CS', STATE(1) + ',2'); await h.tick(0.5);
+  h.advance(7); await h.tick(0);
+  check(!h.notes.some(t => /제한|마쳤/.test(t)), 'heartbeat: a quiet reading begins and ends with no notice');
+}

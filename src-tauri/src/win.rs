@@ -168,8 +168,13 @@ pub fn cursor_pos() -> (i32, i32) {
 
 /// Is this key held down right now (virtual-key code: 0x10 Shift, 0x11 Ctrl, 0x12 Alt)?
 pub fn key_down(vk: i32) -> bool {
+    if vk == NUM_ENTER_VK { return NUM_ENTER.load(Ordering::SeqCst); }          // (the Enter of the number pad is not a key of its own for GetAsyncKeyState: see start_key_hook)
     unsafe { GetAsyncKeyState(vk) < 0 }
 }
+
+/// The code the pages use for the Enter of the number pad (Windows has no virtual key of its own for it: the keyboard tells it apart by the "extended" flag).
+pub const NUM_ENTER_VK: i32 = 0x10D;
+static NUM_ENTER: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 pub fn foreground() -> isize {
     unsafe { GetForegroundWindow() }
@@ -607,6 +612,33 @@ pub fn start_wheel_hook() {
         }
         let mut msg: Msg = std::mem::zeroed();
         while GetMessageW(&mut msg, 0, 0, 0) > 0 {}                        // (the hook is served by this loop)
+    });
+}
+
+#[repr(C)]
+struct KbdLlHook { vk: u32, scan: u32, flags: u32, time: u32, extra: usize }
+
+/// The hook of the keyboard (WH_KEYBOARD_LL) keeps ONE fact: whether the Enter of the number pad is held (a key Enter with the "extended" flag). Nothing else of the keyboard is looked at, kept or sent, and
+/// every key goes on to the program in front as it is.
+unsafe extern "system" fn key_proc(code: i32, w: usize, l: isize) -> isize {
+    if code == 0 {                                                         // HC_ACTION
+        let info = &*(l as *const KbdLlHook);
+        if info.vk == 0x0D && info.flags & 0x01 != 0 && info.flags & 0x10 == 0 {          // Enter, extended (number pad), not made by a program (LLKHF_INJECTED)
+            match w { 0x0100 | 0x0104 => NUM_ENTER.store(true, Ordering::SeqCst), 0x0101 | 0x0105 => NUM_ENTER.store(false, Ordering::SeqCst), _ => {} }          // WM_KEYDOWN, WM_SYSKEYDOWN | WM_KEYUP, WM_SYSKEYUP
+        }
+    }
+    CallNextHookEx(0, code, w, l)
+}
+
+/// Starts the hook above (once; it stays until the program ends). Asked only when a hotkey needs the number pad Enter.
+pub fn start_key_hook() {
+    static ONCE: std::sync::Once = std::sync::Once::new();
+    ONCE.call_once(|| {
+        std::thread::spawn(|| unsafe {
+            if SetWindowsHookExW(13, key_proc, 0, 0) == 0 { return; }      // WH_KEYBOARD_LL
+            let mut msg: Msg = std::mem::zeroed();
+            while GetMessageW(&mut msg, 0, 0, 0) > 0 {}                    // (the hook is served by this loop)
+        });
     });
 }
 

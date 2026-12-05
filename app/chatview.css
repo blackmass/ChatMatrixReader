@@ -4,6 +4,10 @@
              scrollbar-width: thin; scrollbar-gutter: stable; scrollbar-color: rgba(160,170,180,.55) transparent; }
 .cv-list { display: flex; flex-direction: column; opacity: var(--cv-text-alpha); text-align: var(--cv-align); }
 .cv-bottom .cv-list { min-height: 100%; justify-content: flex-end; }
+.cv-mid .cv-list { min-height: 100%; }       /* a few lines in the middle: a spring above and below (it only takes room that is left over, so a full window scrolls as always) */
+.cv-mid .cv-list::before, .cv-mid .cv-list::after { content: ''; display: block; flex: 1 0 0; }
+.cv-mid .cv-list.cv-hold { min-height: calc(100% + 8px); }          /* groups are hidden: 8px to scroll, or the wheel could not go up (the page would not be longer than the window) to read them */
+.cv-mid .cv-clip { display: none !important; }          /* (the groups that are not shown give their room back: the ones that are shown are in the middle) */
 .cv-pad .cv-list::before { content: ''; display: block; flex: none; height: max(1.3em, 22px); }   /* room under the title bar */
 .cv-blk { white-space: pre-wrap; overflow-wrap: anywhere; text-shadow: var(--cv-shadow); -webkit-text-stroke-width: var(--cv-stroke, 0px); -webkit-text-stroke-color: var(--cv-stroke-color, currentColor); user-select: text; }
 .cv-blk.k-trans, .cv-blk.k-error { font-size: var(--cv-trans-size); }
@@ -17,6 +21,8 @@
 .pane:not(.interactive) .cv-scroll, .pane.outside.hide-frame .cv-scroll { scrollbar-color: transparent transparent; }   /* (invisible, but its room stays: the text must not move when it shows) */
 
 .cv-link { cursor: pointer; }
+.name-click .cv-name { cursor: pointer; }                 /* (the option "이름 누르기": body of a page that has it on) */
+.name-click .cv-name:hover { text-decoration: underline; }
 .cv-url { color: #6fb7ff; text-decoration: underline; cursor: pointer; }
 .cv-url:hover { filter: brightness(1.25); }
 .cv-link:hover { filter: brightness(1.25); }

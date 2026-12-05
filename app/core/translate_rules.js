@@ -15,10 +15,11 @@ export const LANG_CODES = {
 };
 export const LANGS = Object.keys(LANG_CODES);
 
-export const [ROUTE_DEFAULT, ROUTE_GOOGLE_FREE, ROUTE_GOOGLE, ROUTE_OPENAI, ROUTE_CUSTOM, ROUTE_OFF] =
-  ['default', 'google_free', 'google', 'openai', 'custom', 'off'];
-export const ROUTES = [ROUTE_DEFAULT, ROUTE_GOOGLE_FREE, ROUTE_GOOGLE, ROUTE_OPENAI, ROUTE_CUSTOM, ROUTE_OFF];
-const ROUTE_MODE = { [ROUTE_GOOGLE_FREE]: 'google', [ROUTE_GOOGLE]: 'google', [ROUTE_OPENAI]: 'openai', [ROUTE_CUSTOM]: 'custom' };
+export const [ROUTE_DEFAULT, ROUTE_GOOGLE_FREE, ROUTE_GOOGLE, ROUTE_OPENAI, ROUTE_CUSTOM, ROUTE_MULTI, ROUTE_OFF] =
+  ['default', 'google_free', 'google', 'openai', 'custom', 'multi', 'off'];
+export const ROUTES = [ROUTE_DEFAULT, ROUTE_GOOGLE_FREE, ROUTE_GOOGLE, ROUTE_OPENAI, ROUTE_CUSTOM, ROUTE_MULTI, ROUTE_OFF];
+// 'multi' (여러 서버) is a method of its own that shares the lines between several servers (core/multi.js); the prompt and the glossary are the ones of the method of the server that gets the line
+export const ROUTE_MODE = { [ROUTE_GOOGLE_FREE]: 'google', [ROUTE_GOOGLE]: 'google', [ROUTE_OPENAI]: 'openai', [ROUTE_CUSTOM]: 'custom', [ROUTE_MULTI]: 'multi' };
 
 const LETTER = /\p{L}/u;
 const hasLetter = s => LETTER.test(s);
@@ -92,7 +93,7 @@ export function routeFor(cfg, channel) {
 // What a translation method may have of its own (3.2.1): the glossary and the prompt. `by_method` = { google | openai | custom: { <key>: value } }; a method that is not in it (or has no such key) follows the
 // settings of the translation (the ones every method shares). The two Google routes are one method here.
 export const METHODS = ['google', 'openai', 'custom'];
-export const OWN_KEYS = ['glossary_file', 'glossary_google', 'glossary_mode', 'glossary_style', 'extra_prompt', 'prompt'];
+export const OWN_KEYS = ['glossary_file', 'glossary_google', 'glossary_mode', 'glossary_style', 'extra_prompt', 'prompt', 'user_prompt'];
 export function withMethod(cfg) {
   const own = cfg && cfg.by_method && typeof cfg.by_method === 'object' ? cfg.by_method[cfg.translator] : null;
   if (!own || typeof own !== 'object') return cfg;
@@ -128,6 +129,7 @@ export function cleanByMethod(v) {
     if (['paren', 'replace'].includes(o.glossary_style)) c.glossary_style = o.glossary_style;
     if (typeof o.extra_prompt === 'string' && o.extra_prompt.length <= 20000) c.extra_prompt = o.extra_prompt;
     if (typeof o.prompt === 'string' && o.prompt.length <= 60000) c.prompt = o.prompt;
+    if (typeof o.user_prompt === 'string' && o.user_prompt.length <= 20000 && o.user_prompt.trim()) c.user_prompt = o.user_prompt;
     if (Object.keys(c).length) out[m] = c;
   }
   return out;

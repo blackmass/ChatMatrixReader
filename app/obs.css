@@ -1,0 +1,5 @@
+/* The page of the broadcast output (obs.html, docs/HANDOFF.md 4-0dh): the text of one translation window and nothing else, on a transparent ground (OBS puts it where it wants and filters it as it wants). */
+html, body { margin: 0; padding: 0; background: transparent; overflow: hidden; pointer-events: none; user-select: none; }
+#lines { position: fixed; inset: 4px 8px; color: #fff; }       /* (the place and the colour of the text of a window: center.css .pane .plines) */
+#lines.cv-scroll { overflow: hidden !important; scrollbar-width: none; }
+#lines::-webkit-scrollbar { display: none; }

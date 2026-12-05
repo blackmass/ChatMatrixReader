@@ -344,3 +344,12 @@ const setup = (t = 100, session = 7, opts = {}) => { const bs = new BarScan(opts
   eq([e && e.seq, f && f.seq, bs.rt.map(x => x.seq)], [98, 99, [98, 99]], 'a quiet "@RT" counts like a normal one for the bars');
   eq(bs.onLine({ channel: '@RT', text: 'x,q', id: 3 }, 2), null, 'and a wrong number is no line');
 }
+
+{ // the last field of the state line: what the addon is doing (1 restricted, 2 quiet reading, 3 test); an older addon has none
+  const base = '2,1,34,190,426,188,-6,40,6,12,17,14,0,1920,1080,100,7';
+  eq([parseState(base).mode, parseState(base + ',1').mode, parseState(base + ',2').mode, parseState(base + ',3').mode, parseState(base + ',').mode, parseState(base + ',x').mode, parseState(base + ',0').mode], [undefined, 1, 2, 3, undefined, undefined, undefined], 'state line: the mode is the last field when it is 1..9');
+  eq(parseState(base + ',1').pw, 1920, 'state line: the other fields are the same with the mode');
+  const bs = new BarScan();
+  bs.onLine({ channel: '@CS', text: base + ',1' }, 5);
+  eq([bs.state.mode, bs.fresh(8), bs.fresh(12)], [1, true, false], 'state line: the scan keeps the mode and the time (fresh for 6 seconds)');
+}

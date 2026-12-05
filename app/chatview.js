@@ -14,13 +14,13 @@ import * as urls from './core/urls.js';
 // A click on a link of a line (a plugin put it there): `linkHandler.fn(id)`; on a web address in the text: `linkHandler.url(address, event)`. Both are set by the window page.
 const EXTRA = new Map(), EXTRA_KEEP_MS = 20_000;               // name -> { html, at } (what the plugins added to the tip of that name)
 const nameOfTip = el => { const t = el && el._tip && el._tip[0]; return typeof t === 'string' && t.length > 2 ? t.slice(2) : ''; };
-export const linkHandler = { fn: null, url: null, urls: true, extra: null };          // (extra(name, done(html)): what plugins add under the tip of an item link: the window page sets it)           // (urls: false = the addresses stay plain text: the option "채팅 주소를 링크로 표시")
+export const linkHandler = { fn: null, url: null, urls: true, extra: null, name: null };          // (extra(name, done(html)): what plugins add under the tip of an item link: the window page sets it)           // (urls: false = the addresses stay plain text: the option "채팅 주소를 링크로 표시")
 export const FADE_MS = 3000;           // (defaults, the values in use are T.*; see core/timings.js) how long a line takes to fade out once its time is up (tuning.py)
 export const FADE_TICK_MS = 33;        // how often fading lines are drawn
 export const FADE_IDLE_MS = 250;       // how often the age of the lines is looked at while none is fading
 
 export const DEFAULT_LOOK = {
-  family: '', size: 12, trans_size: 0, trans_color: '', line_gap: 0, line_h: 0, group_gap: 4, whole: false, max_groups: 0, align: 'left', bottom: false, shadow: false,
+  family: '', size: 12, trans_size: 0, trans_color: '', line_gap: 0, line_h: 0, group_gap: 4, whole: false, max_groups: 0, align: 'left', valign: 'top', shadow: false,
   font_weight: 400, outline: 0, outline_color: '#000000', bold_fix: 0, letter_spacing: 0, plain_text: false, text_opacity: 1.0, shadow_dx: 1, shadow_dy: 1, shadow_color: '#000000', indent: 4, fade_sec: 0,
 };
 
@@ -30,7 +30,7 @@ export function lookFrom(opt) {
     family: opt('font_family', ''), size: Math.max(6, +opt('font_size', 11) || 11), trans_size: +opt('trans_font_size', 0) || 0, font_weight: Math.min(900, Math.max(100, Math.round((+opt('font_weight', 400) || 400) / 100) * 100)),
     trans_color: opt('trans_color', '') || '', line_gap: +opt('line_spacing', 0) || 0, line_h: +opt('line_height', 0) || 0, group_gap: +opt('group_spacing', 4) || 0,
     whole: !!opt('whole_groups', false), max_groups: Math.max(0, Math.min(50, Math.round(+opt('max_groups', 0) || 0))),
-    align: opt('align', 'left') || 'left', bottom: !!opt('bottom', false), shadow: !!opt('shadow', false),
+    align: opt('align', 'left') || 'left', valign: ['top', 'middle', 'bottom'].includes(opt('valign', 'top')) ? opt('valign', 'top') : 'top', shadow: !!opt('shadow', false),
     outline: Math.max(0, Math.min(30, Math.round(+opt('outline', 0) || 0))), outline_color: opt('outline_color', '#000000') || '#000000',
     bold_fix: Math.max(-10, Math.min(10, Math.round(+opt('bold_fix', 0) || 0))), letter_spacing: Math.max(-10, Math.min(20, +opt('letter_spacing', 0) || 0)), plain_text: !!opt('plain_text', false),
     text_opacity: +opt('text_opacity', 1) || 0, shadow_dx: +opt('shadow_dx', 1) || 0, shadow_dy: +opt('shadow_dy', 1) || 0,
@@ -58,6 +58,8 @@ export class ChatView {
     this.list.addEventListener('click', e => {
       const u = e.button === 0 && e.target.closest ? e.target.closest('.cv-url') : null;
       if (u && linkHandler.url) { e.stopPropagation(); linkHandler.url(u.dataset.url, e); return; }
+      const nm = e.button === 0 && e.target.closest ? e.target.closest('.cv-name') : null;
+      if (nm && linkHandler.name) { e.stopPropagation(); linkHandler.name(nm.dataset.name); return; }
       const s = e.button === 0 && e.target.closest ? e.target.closest('.cv-link') : null; if (s && linkHandler.fn) { e.stopPropagation(); linkHandler.fn(s.dataset.link); } });
     scroll.classList.add('cv-scroll');
     scroll.appendChild(this.list);
@@ -71,7 +73,7 @@ export class ChatView {
     // Whether the user is at the newest line, as of the last time the position was moved (by the user, or by us). When the heights change by themselves (a font
     // that arrives later, the window made smaller, a new look) and it was at the bottom, it is put at the bottom again; one who is reading above is left where he is.
     this._stuck = true;
-    scroll.addEventListener('scroll', () => { this._stuck = this.atBottom(); this.scheduleClip(); });
+    scroll.addEventListener('scroll', () => { if (this._quiet) return; this._stuck = this.atBottom(); this.scheduleClip(); });          // (_quiet: the scroll that clip() itself causes is not the user's)
     if (typeof ResizeObserver !== 'undefined') {
       const ro = new ResizeObserver(() => { if (this._stuck && !this.atBottom()) this.scroll.scrollTop = this.scroll.scrollHeight; this.scheduleClip(); });
       ro.observe(this.list); ro.observe(scroll);
@@ -109,7 +111,8 @@ export class ChatView {
     st.setProperty('--cv-spacing', s.letter_spacing ? (s.letter_spacing / 10) + 'px' : 'normal');
     st.setProperty('--cv-kern', s.plain_text ? 'none' : 'auto');
     st.setProperty('--cv-render', s.plain_text ? 'optimizeSpeed' : 'auto');
-    this.scroll.classList.toggle('cv-bottom', !!s.bottom);
+    this.scroll.classList.toggle('cv-bottom', s.valign === 'bottom');
+    this.scroll.classList.toggle('cv-mid', s.valign === 'middle');
     this.indentPx = this.measureIndent();
     st.setProperty('--cv-indent', (s.align === 'left' ? this.indentPx : 0) + 'px');
     if (model && before !== JSON.stringify(this.look)) this.rebuild(model);
@@ -162,6 +165,7 @@ export class ChatView {
         span.style.color = theme.pieceColor(p, base);
         if (p.tip && p.tip.length) { span.className = 'cv-tipped'; span._tip = p.tip; }
         if (p.link) { span.classList.add('cv-link'); span.dataset.link = p.link; }
+        if (p.name) { span.classList.add('cv-name'); span.dataset.name = part.text; }
         el.appendChild(span);
       }
     }
@@ -221,9 +225,12 @@ export class ChatView {
   }
   clip() {
     this._clipQueued = false;
+    const at = this.atBottom();                                           // (asked BEFORE the groups are shown again: with "가운데" a hidden group gives its room back, so shown again the window is longer and not at the bottom)
+    const had = this.list.querySelector('.cv-clip') !== null;
     for (const el of this.list.querySelectorAll('.cv-clip')) el.classList.remove('cv-clip');
     const kids = this.list.children, { whole, max_groups: max } = this.look;
-    if ((!whole && !(max > 0)) || !kids.length || !this.atBottom()) return;
+    if (had && at && this.look.valign === 'middle') this.holdBottom();      // (shown again, the window is longer: to see which groups are cut at the top edge it must be at the bottom, as before)
+    if ((!whole && !(max > 0)) || !kids.length || !at) { this.list.classList.remove('cv-hold'); return; }
     const starts = [];                                                    // the index of the first block of every group
     for (let i = 0; i < kids.length; i++) if (kids[i].dataset.g || i === 0) starts.push(i);
     const last = starts.length - 1;
@@ -235,6 +242,15 @@ export class ChatView {
       }
     }
     for (let i = 0; i < starts[first]; i++) kids[i].classList.add('cv-clip');
+    this.list.classList.toggle('cv-hold', this.look.valign === 'middle' && starts[first] > 0);          // (hidden groups: the window can be scrolled a little, so the wheel can go up to read them)
+    if (this.look.valign === 'middle') this.holdBottom();                  // (the hidden groups give their room back: the window got shorter, and the scroll position with it)
+  }
+  // put the newest line in view, and keep the scroll events this causes (and the sizes that change with it) from starting clip() again
+  holdBottom() {
+    this._quiet = true;
+    this.scroll.scrollTop = this.scroll.scrollHeight;
+    this._stuck = true;
+    requestAnimationFrame(() => requestAnimationFrame(() => { this._quiet = false; }));
   }
 
   // ------------------------------------------------------------------------------------------------ fading out

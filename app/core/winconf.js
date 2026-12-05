@@ -11,11 +11,12 @@ export const KNOWN = ['S', 'Y', 'E', 'P', 'PL', 'R', 'RL', 'RW', 'I', 'IL', 'G',
   ...Array.from({ length: 10 }, (_, i) => `C${i + 1}`), '!NPC', '!VC', '!OCR', '!PLG', '!SND'];
 export const VOICE_ID = 2;
 export const ALIGNS = ['left', 'center', 'right'];
+export const VALIGNS = ['top', 'middle', 'bottom'];          // where the lines sit in the window when there are few (3.2.x; before: the switch `bottom`)
 export const HEADS = ['detail', 'basic', 'nochan', 'body'];
 export const MODES = ['always', 'voice', 'ocr', 'never'];
 export const KEYS = {
   id: 0, name: '', open_mode: 'never', channels: [], geometry: '', font_family: '', font_size: 0, bg_opacity: 0.99, text_opacity: 1.0, tab_opacity: 1.0,
-  topmost: true, topmost_wow_only: false, click_through: false, hover_clear: false, blur: 0, shadow: false, head_mode: 'basic', align: 'left', bottom: false,
+  topmost: true, topmost_wow_only: false, click_through: false, hover_clear: false, blur: 0, shadow: false, head_mode: 'basic', align: 'left', bottom: false, valign: 'top',
   owner: '', owner_win: '', kind: '', page: '',     // a window of a PLUGIN: the plugin's id, the name the plugin gave it, kind 'page' (the page of the plugin is shown instead of the chat), the page (core/plugins.js)
   dock_to: 0,                          // an extra window: the id of the window it is a TAB of (0 = a window of its own); see dockHost
   clear_on_open: false,                // an extra window: starts empty when it is opened (the hub's earlier lines are not given to it)
@@ -93,6 +94,8 @@ export function normalize(items) {
     try { d.blur = Math.min(3, Math.max(0, pyInt(d.blur))); } catch { d.blur = 0; }
     for (const k of ['topmost', 'topmost_wow_only', 'click_through', 'hover_clear', 'bottom', 'shadow', 'clear_on_open']) d[k] = truthy(d[k]);
     if (!ALIGNS.includes(d.align)) d.align = 'left';
+    if (!VALIGNS.includes(it.valign)) d.valign = d.bottom ? 'bottom' : 'top';          // (a file from before: the switch "아래쪽에 붙이기" is "아래")
+    d.bottom = d.valign === 'bottom';
     if (!HEADS.includes(d.head_mode)) d.head_mode = 'basic';
     for (const k of follows) d[k] = null;
     for (const [k, [lo, hi]] of Object.entries(OPT_NUM)) {
